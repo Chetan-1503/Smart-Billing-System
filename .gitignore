@@ -1,0 +1,26 @@
+# Build outputs
+build/
+out/
+target/
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub/
+.pub-cache/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Rust
+Cargo.lock
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/*.log
