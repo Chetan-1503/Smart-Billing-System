@@ -1,10 +1,18 @@
-use axum::{extract::State, http::StatusCode, routing::get, routing::post, Json, Router};
-use chrono::{Duration, Utc};
-use jsonwebtoken::{encode, EncodingKey, Header};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::{net::SocketAddr, sync::Arc};
-use uuid::Uuid;
+mod handlers;
+mod models;
+mod sync_engine;
+
+use axum::{
+    routing::{get, post},
+    Router,
+};
+use handlers::{
+    adjust_inventory, create_product, get_inventory_stock, health, ingest_sync_events,
+    list_products, login, AppState,
+};
+use sqlx::postgres::PgPoolOptions;
+use std::{env, net::SocketAddr, sync::Arc, time::Duration};
+use tower_http::cors::{Any, CorsLayer};
 
 #[tokio::main]
 async fn main() {
@@ -12,113 +20,64 @@ async fn main() {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    let state = Arc::new(AppState::new("dev-secret-key".to_owned()));
+    let db_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
+        "postgres://smart_billing:smart_billing@127.0.0.1:5432/smart_billing".to_string()
+    });
+
+    tracing::info!("Connecting to PostgreSQL pool at {}", db_url);
+
+    let pool = match PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect(&db_url)
+        .await
+    {
+        Ok(p) => {
+            tracing::info!("Successfully connected to PostgreSQL!");
+            Some(p)
+        }
+        Err(err) => {
+            tracing::warn!(
+                "Failed to connect to PostgreSQL: {}. Running API server in offline stub mode.",
+                err
+            );
+            None
+        }
+    };
+
+    let state = Arc::new(AppState {
+        jwt_secret: env::var("JWT_SECRET").unwrap_or_else(|_| "dev-secret-key".to_string()),
+        pool,
+    });
+
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
 
     let app = Router::new()
         .route("/health", get(health))
         .route("/auth/login", post(login))
         .route("/sync/events", post(ingest_sync_events))
+        .route("/products", get(list_products).post(create_product))
+        .route("/inventory/stock", get(get_inventory_stock))
+        .route("/inventory/adjust", post(adjust_inventory))
+        .layer(cors)
         .with_state(state);
-    let addr = SocketAddr::from(([127, 0, 0, 1], 8000));
+
+    let port: u16 = env::var("PORT")
+        .unwrap_or_else(|_| "8000".to_string())
+        .parse()
+        .unwrap_or(8000);
+
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    tracing::info!("Smart Billing Rust API Server listening on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .expect("failed to bind rust_api listener");
+        .expect("Failed to bind TcpListener for Rust API");
 
     axum::serve(listener, app)
         .await
-        .expect("rust_api server failed");
-}
-
-async fn health() -> Json<serde_json::Value> {
-    Json(json!({"status": "ok", "service": "rust_api"}))
-}
-
-#[derive(Clone)]
-struct AppState {
-    jwt_secret: String,
-}
-
-impl AppState {
-    fn new(jwt_secret: String) -> Self {
-        Self { jwt_secret }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct LoginRequest {
-    username: String,
-    password: String,
-}
-
-#[derive(Debug, Serialize)]
-struct LoginResponse {
-    access_token: String,
-    token_type: String,
-    expires_at: String,
-}
-
-#[derive(Debug, Serialize)]
-struct Claims {
-    sub: String,
-    role: String,
-    exp: usize,
-    jti: String,
-}
-
-async fn login(
-    State(state): State<Arc<AppState>>,
-    Json(payload): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>, StatusCode> {
-    if payload.username.trim().is_empty() || payload.password.trim().is_empty() {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-
-    let expiration = Utc::now() + Duration::hours(8);
-    let claims = Claims {
-        sub: payload.username,
-        role: "cashier".to_owned(),
-        exp: expiration.timestamp() as usize,
-        jti: Uuid::new_v4().to_string(),
-    };
-
-    let access_token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(state.jwt_secret.as_bytes()),
-    )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(LoginResponse {
-        access_token,
-        token_type: "Bearer".to_owned(),
-        expires_at: expiration.to_rfc3339(),
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-struct SyncEvent {
-    event_type: String,
-    event_id: String,
-    device_id: String,
-    payload: serde_json::Value,
-    occurred_at: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct SyncEnvelope {
-    events: Vec<SyncEvent>,
-}
-
-async fn ingest_sync_events(
-    Json(envelope): Json<SyncEnvelope>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    if envelope.events.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    Ok(Json(json!({
-        "accepted": envelope.events.len(),
-        "status": "queued",
-    })))
+        .expect("Rust API Axum server failed to run");
 }
