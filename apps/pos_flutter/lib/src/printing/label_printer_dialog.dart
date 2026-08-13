@@ -114,7 +114,7 @@ class _LabelPrinterDialogState extends State<LabelPrinterDialog> {
                             final p = widget.products[index];
                             final qty = _printQuantities[p.id] ?? 0;
                             return ListTile(
-                              isDense: true,
+                              dense: true,
                               title: Text(p.name),
                               subtitle: Text('SKU: ${p.sku} | Barcode: ${p.barcode}'),
                               trailing: Row(

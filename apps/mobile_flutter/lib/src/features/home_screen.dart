@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/inventory_item.dart';
 import '../models/warehouse_task.dart';
 import '../state/warehouse_controller.dart';
+import 'expiry_tracker_screen.dart';
 import 'scan_barcode_sheet.dart';
+import 'stock_audit_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -86,6 +88,68 @@ class _HomeScreenState extends State<HomeScreen> {
               _buildScanPanel(context),
               const SizedBox(height: 16),
               _buildSummary(context, inventory, tasks, alerts),
+              const SizedBox(height: 16),
+              Text('Warehouse Modules', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Card(
+                      color: Theme.of(context).colorScheme.primaryContainer,
+                      child: InkWell(
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => StockAuditScreen(controller: widget.controller),
+                            ),
+                          );
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.inventory_sharp, size: 28),
+                              SizedBox(height: 8),
+                              Text('Physical Audit',
+                                  style: TextStyle(fontWeight: FontWeight.bold)),
+                              Text('Scan & count shelf stock', style: TextStyle(fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Card(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      child: InkWell(
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => ExpiryTrackerScreen(controller: widget.controller),
+                            ),
+                          );
+                        },
+                        child: const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.event_busy, size: 28),
+                              SizedBox(height: 8),
+                              Text('Expiry Tracker',
+                                  style: TextStyle(fontWeight: FontWeight.bold)),
+                              Text('Inspect batch expiration', style: TextStyle(fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: 16),
               Text('Stock Alerts', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),

@@ -3,7 +3,6 @@ import 'package:uuid/uuid.dart';
 
 import '../data/warehouse_store.dart';
 import '../models/inventory_item.dart';
-import '../models/sync_queue_item.dart';
 import '../models/warehouse_task.dart';
 import '../services/warehouse_sync_worker.dart';
 
@@ -101,13 +100,13 @@ class WarehouseController extends ChangeNotifier {
   Future<void> resetDemoState() async {
     await _store.resetDemoData();
     final inventory = await _store.loadInventory();
-    final tasks = await _store.loadTaskHistory();
+    final taskRows = await _store.loadTaskHistory();
     _inventory
       ..clear()
       ..addAll(inventory);
     _tasks
       ..clear()
-      ..addAll(tasks);
+      ..addAll(taskRows.map(_taskFromRow));
     notifyListeners();
   }
 
