@@ -5,6 +5,8 @@ import 'models/cart_item.dart';
 import 'models/held_bill.dart';
 import 'models/payment_split.dart';
 import 'models/product.dart';
+import 'printing/label_printer_dialog.dart';
+import 'printing/receipt_preview_dialog.dart';
 import 'widgets/barcode_listener.dart';
 import 'widgets/held_bills_dialog.dart';
 import 'widgets/split_payment_dialog.dart';
@@ -173,8 +175,10 @@ class _BillingScreenState extends State<BillingScreen> {
     final customerName = checkoutData['customer_name'] as String?;
     final customerPhone = checkoutData['customer_phone'] as String?;
 
-    await widget.repository.saveSale(
-      items: _cart.values.toList(),
+    final soldItems = _cart.values.toList();
+
+    final saleId = await widget.repository.saveSale(
+      items: soldItems,
       paymentSplit: split,
       customerName: customerName,
       customerPhone: customerPhone,
@@ -183,11 +187,23 @@ class _BillingScreenState extends State<BillingScreen> {
     setState(_cart.clear);
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Sale saved locally to SQLite and queued for server sync!'),
-        backgroundColor: Colors.green,
+    // Show thermal receipt preview dialog
+    await showDialog(
+      context: context,
+      builder: (context) => ReceiptPreviewDialog(
+        billNo: 'INV-$saleId',
+        items: soldItems,
+        paymentSplit: split,
+        customerName: customerName,
+        customerPhone: customerPhone,
       ),
+    );
+  }
+
+  Future<void> _showLabelPrinterDialog(List<Product> products) async {
+    await showDialog(
+      context: context,
+      builder: (context) => LabelPrinterDialog(products: products),
     );
   }
 
@@ -212,6 +228,18 @@ class _BillingScreenState extends State<BillingScreen> {
             ],
           ),
           actions: [
+            FutureBuilder<List<Product>>(
+              future: _catalogFuture,
+              builder: (context, snap) {
+                if (!snap.hasData) return const SizedBox();
+                return OutlinedButton.icon(
+                  onPressed: () => _showLabelPrinterDialog(snap.data!),
+                  icon: const Icon(Icons.qr_code_2),
+                  label: const Text('Print Labels'),
+                );
+              },
+            ),
+            const SizedBox(width: 8),
             if (_heldBills.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
