@@ -18,9 +18,36 @@ __pycache__/
 venv/
 
 # Rust
-Cargo.lock
+# Note: Cargo.lock is committed for binary projects (API server)
+
+# C# / .NET
+bin/
+obj/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+*.nupkg
+project.lock.json
+*.nuget.props
+*.nuget.targets
+
+# React / Node.js
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 
 # OS / editor
 Thumbs.db
 .DS_Store
 .vscode/*.log
+*.swp
+*.swo
+*~
