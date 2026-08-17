@@ -1,0 +1,106 @@
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, State},
+    routing::get,
+    Json, Router,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::common::errors::{require_pool, AppError};
+use crate::common::response::ApiResponse;
+use crate::config::AppState;
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/customers", get(list_customers).post(create_customer))
+        .route("/customers/{id}", get(get_customer))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct Customer {
+    pub id: Uuid,
+    pub code: Option<String>,
+    pub name: String,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+    pub loyalty_points: i32,
+    pub total_purchases: f64,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCustomerRequest {
+    pub name: String,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+}
+
+const CUSTOMER_COLUMNS: &str =
+    "id, code, name, phone, email, address, gstin, loyalty_points, total_purchases, is_active, created_at";
+
+pub async fn list_customers(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ApiResponse<Vec<Customer>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let customers = sqlx::query_as::<_, Customer>(&format!(
+        "SELECT {CUSTOMER_COLUMNS} FROM customers WHERE is_active = TRUE ORDER BY name ASC"
+    ))
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(customers))
+}
+
+pub async fn get_customer(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Customer>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let customer = sqlx::query_as::<_, Customer>(&format!(
+        "SELECT {CUSTOMER_COLUMNS} FROM customers WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Customer not found".to_string()))?;
+
+    Ok(ApiResponse::ok(customer))
+}
+
+pub async fn create_customer(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateCustomerRequest>,
+) -> Result<Json<ApiResponse<Customer>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let code = format!("CUS-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+
+    let customer = sqlx::query_as::<_, Customer>(&format!(
+        r#"
+        INSERT INTO customers (code, name, phone, email, address, gstin, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+        RETURNING {CUSTOMER_COLUMNS}
+        "#
+    ))
+    .bind(code)
+    .bind(&req.name)
+    .bind(&req.phone)
+    .bind(&req.email)
+    .bind(&req.address)
+    .bind(&req.gstin)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(ApiResponse::ok_with_message(customer, "Customer created"))
+}

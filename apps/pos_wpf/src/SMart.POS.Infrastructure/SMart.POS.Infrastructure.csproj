@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SMart.POS.Infrastructure</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SMart.POS.Application\SMart.POS.Application.csproj" />
+    <ProjectReference Include="..\SMart.POS.LocalDatabase\SMart.POS.LocalDatabase.csproj" />
+    <ProjectReference Include="..\SMart.POS.Hardware\SMart.POS.Hardware.csproj" />
+    <ProjectReference Include="..\SMart.POS.Networking\SMart.POS.Networking.csproj" />
+    <ProjectReference Include="..\SMart.POS.Synchronization\SMart.POS.Synchronization.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,18 +1,27 @@
-mod handlers;
-mod models;
-mod sync_engine;
+mod audit;
+mod auth;
+mod billing;
+mod common;
+mod config;
+mod customers;
+mod database;
+mod inventory;
+mod middleware;
+mod payments;
+mod products;
+mod purchases;
+mod reports;
+mod returns;
+mod suppliers;
+mod sync;
+mod users;
 
-use axum::{
-    routing::{get, post},
-    Router,
-};
-use handlers::{
-    adjust_inventory, create_product, get_inventory_stock, health, ingest_sync_events,
-    list_products, login, AppState,
-};
-use sqlx::postgres::PgPoolOptions;
-use std::{env, net::SocketAddr, sync::Arc, time::Duration};
+use axum::{routing::get, Json, Router};
+use std::{net::SocketAddr, sync::Arc};
 use tower_http::cors::{Any, CorsLayer};
+
+use config::{AppConfig, AppState};
+use database::pool::create_pool;
 
 #[tokio::main]
 async fn main() {
@@ -20,35 +29,11 @@ async fn main() {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
 
-    let db_url = env::var("DATABASE_URL").unwrap_or_else(|_| {
-        "postgres://smart_billing:smart_billing@127.0.0.1:5432/smart_billing".to_string()
-    });
+    let config = AppConfig::from_env();
+    let server_port = config.server_port;
+    let pool = create_pool(&config.database_url).await;
 
-    tracing::info!("Connecting to PostgreSQL pool at {}", db_url);
-
-    let pool = match PgPoolOptions::new()
-        .max_connections(10)
-        .acquire_timeout(Duration::from_secs(3))
-        .connect(&db_url)
-        .await
-    {
-        Ok(p) => {
-            tracing::info!("Successfully connected to PostgreSQL!");
-            Some(p)
-        }
-        Err(err) => {
-            tracing::warn!(
-                "Failed to connect to PostgreSQL: {}. Running API server in offline stub mode.",
-                err
-            );
-            None
-        }
-    };
-
-    let state = Arc::new(AppState {
-        jwt_secret: env::var("JWT_SECRET").unwrap_or_else(|_| "dev-secret-key".to_string()),
-        pool,
-    });
+    let state = Arc::new(AppState { config, pool });
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -57,20 +42,23 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(health))
-        .route("/auth/login", post(login))
-        .route("/sync/events", post(ingest_sync_events))
-        .route("/products", get(list_products).post(create_product))
-        .route("/inventory/stock", get(get_inventory_stock))
-        .route("/inventory/adjust", post(adjust_inventory))
+        .merge(auth::router())
+        .merge(users::router())
+        .merge(products::router())
+        .merge(inventory::router())
+        .merge(billing::router())
+        .merge(payments::router())
+        .merge(purchases::router())
+        .merge(suppliers::router())
+        .merge(customers::router())
+        .merge(returns::router())
+        .merge(reports::router())
+        .merge(sync::router())
+        .merge(audit::router())
         .layer(cors)
         .with_state(state);
 
-    let port: u16 = env::var("PORT")
-        .unwrap_or_else(|_| "8000".to_string())
-        .parse()
-        .unwrap_or(8000);
-
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::from(([0, 0, 0, 0], server_port));
     tracing::info!("Smart Billing Rust API Server listening on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -80,4 +68,8 @@ async fn main() {
     axum::serve(listener, app)
         .await
         .expect("Rust API Axum server failed to run");
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({"status": "ok", "service": "rust_api"}))
 }

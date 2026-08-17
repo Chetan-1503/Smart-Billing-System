@@ -1,0 +1,321 @@
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, State},
+    routing::{get, post},
+    Json, Router,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::common::errors::{require_pool, AppError};
+use crate::common::response::ApiResponse;
+use crate::config::AppState;
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/sales", get(list_sales).post(create_sale))
+        .route("/sales/{id}", get(get_sale))
+        .route("/sales/{id}/cancel", post(cancel_sale))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct Sale {
+    pub id: Uuid,
+    pub bill_no: String,
+    pub counter_id: String,
+    pub cashier_id: Uuid,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub subtotal: f64,
+    pub tax_amount: f64,
+    pub discount_amount: f64,
+    pub grand_total: f64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SaleResponse {
+    pub sale: Sale,
+    pub items: Vec<SaleItem>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct SaleItem {
+    pub id: Uuid,
+    pub sale_id: Uuid,
+    pub sku: String,
+    pub product_name: String,
+    pub quantity: i32,
+    pub unit_price: f64,
+    pub discount_amount: f64,
+    pub gst_rate: f64,
+    pub line_total: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSaleRequest {
+    pub bill_no: String,
+    pub counter_id: String,
+    pub cashier_id: Uuid,
+    pub customer_name: Option<String>,
+    pub customer_phone: Option<String>,
+    pub discount_amount: Option<f64>,
+    pub items: Vec<CreateSaleItem>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSaleItem {
+    pub sku: String,
+    pub product_name: String,
+    pub quantity: i32,
+    pub unit_price: f64,
+    pub gst_rate: Option<f64>,
+    pub discount_amount: Option<f64>,
+}
+
+pub async fn list_sales(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ApiResponse<Vec<Sale>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let sales = sqlx::query_as::<_, Sale>(
+        "SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone, subtotal, tax_amount, discount_amount, grand_total, created_at FROM sales ORDER BY created_at DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(sales))
+}
+
+pub async fn get_sale(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<SaleResponse>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let sale = sqlx::query_as::<_, Sale>(
+        "SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone, subtotal, tax_amount, discount_amount, grand_total, created_at FROM sales WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Sale not found".to_string()))?;
+
+    let items = sqlx::query_as::<_, SaleItem>(
+        "SELECT id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::ok(SaleResponse { sale, items }))
+}
+
+/// Critical billing transaction — must be fully atomic.
+/// BEGIN: create sale → create sale items → reduce inventory → create payment
+/// → create inventory transaction → create audit record → COMMIT.
+/// Any failure rolls the whole transaction back.
+pub async fn create_sale(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateSaleRequest>,
+) -> Result<Json<ApiResponse<SaleResponse>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    if req.items.is_empty() {
+        return Err(AppError::BadRequest("Sale must contain at least one item".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let sale_id = Uuid::new_v4();
+    let mut subtotal: f64 = 0.0;
+    let mut item_discount_total: f64 = 0.0;
+    let mut tax_total: f64 = 0.0;
+
+    let mut items: Vec<SaleItem> = Vec::with_capacity(req.items.len());
+
+    for item in &req.items {
+        let gst_rate = item.gst_rate.unwrap_or(0.0);
+        let item_discount = item.discount_amount.unwrap_or(0.0);
+        let line_total = item.quantity as f64 * item.unit_price - item_discount;
+        let tax_amount = line_total * (gst_rate / 100.0);
+
+        subtotal += item.quantity as f64 * item.unit_price;
+        item_discount_total += item_discount;
+        tax_total += tax_amount;
+
+        let item_id = Uuid::new_v4();
+
+        sqlx::query(
+            r#"
+            INSERT INTO sale_items (id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "#,
+        )
+        .bind(item_id)
+        .bind(sale_id)
+        .bind(&item.sku)
+        .bind(&item.product_name)
+        .bind(item.quantity)
+        .bind(item.unit_price)
+        .bind(item_discount)
+        .bind(gst_rate)
+        .bind(line_total)
+        .execute(&mut *tx)
+        .await?;
+
+        items.push(SaleItem {
+            id: item_id,
+            sale_id,
+            sku: item.sku.clone(),
+            product_name: item.product_name.clone(),
+            quantity: item.quantity,
+            unit_price: item.unit_price,
+            discount_amount: item_discount,
+            gst_rate,
+            line_total,
+        });
+
+        // Reduce inventory atomically — never below available stock.
+        let result = sqlx::query(
+            "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE sku = $2 AND stock_quantity >= $1",
+        )
+        .bind(item.quantity)
+        .bind(&item.sku)
+        .execute(&mut *tx)
+        .await?;
+
+        if result.rows_affected() == 0 {
+            return Err(AppError::Conflict(format!(
+                "Insufficient stock for SKU {}",
+                item.sku
+            )));
+        }
+
+        // Inventory ledger entry
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_transactions
+                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+            SELECT id, 'SALE', 'SALE', $1, -$2, stock_quantity + $2, stock_quantity
+            FROM products WHERE sku = $3
+            "#,
+        )
+        .bind(sale_id)
+        .bind(item.quantity)
+        .bind(&item.sku)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    let discount = req.discount_amount.unwrap_or(0.0) + item_discount_total;
+    let grand_total = subtotal - discount + tax_total;
+
+    sqlx::query(
+        r#"
+        INSERT INTO sales (id, bill_no, counter_id, cashier_id, customer_name, customer_phone, subtotal, tax_amount, discount_amount, grand_total)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        "#,
+    )
+    .bind(sale_id)
+    .bind(&req.bill_no)
+    .bind(&req.counter_id)
+    .bind(req.cashier_id)
+    .bind(&req.customer_name)
+    .bind(&req.customer_phone)
+    .bind(subtotal)
+    .bind(tax_total)
+    .bind(discount)
+    .bind(grand_total)
+    .execute(&mut *tx)
+    .await?;
+
+    // Payment record — always captured inside the same transaction
+    sqlx::query(
+        r#"
+        INSERT INTO payments (sale_id, amount, payment_method, status)
+        VALUES ($1, $2, 'CASH', 'PAID')
+        "#,
+    )
+    .bind(sale_id)
+    .bind(grand_total)
+    .execute(&mut *tx)
+    .await?;
+
+    // Audit record
+    sqlx::query(
+        r#"
+        INSERT INTO audit_logs (user_id, action, entity_type, entity_id, new_value)
+        VALUES ($1, 'SALE_CREATED', 'sale', $2, $3)
+        "#,
+    )
+    .bind(req.cashier_id)
+    .bind(sale_id)
+    .bind(serde_json::json!({
+        "bill_no": req.bill_no,
+        "grand_total": grand_total,
+    }))
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    let sale = Sale {
+        id: sale_id,
+        bill_no: req.bill_no.clone(),
+        counter_id: req.counter_id.clone(),
+        cashier_id: req.cashier_id,
+        customer_name: req.customer_name.clone(),
+        customer_phone: req.customer_phone.clone(),
+        subtotal,
+        tax_amount: tax_total,
+        discount_amount: discount,
+        grand_total,
+        created_at: Utc::now(),
+    };
+
+    Ok(ApiResponse::ok_with_message(SaleResponse { sale, items }, "Sale completed"))
+}
+
+pub async fn cancel_sale(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let mut tx = pool.begin().await?;
+
+    let items = sqlx::query_as::<_, SaleItem>(
+        "SELECT id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    for item in &items {
+        // Restore inventory
+        sqlx::query("UPDATE products SET stock_quantity = stock_quantity + $1 WHERE sku = $2")
+            .bind(item.quantity)
+            .bind(&item.sku)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    // Mark sale as cancelled (payment_status -> REFUNDED, return_status -> FULL)
+    sqlx::query(
+        "UPDATE sales SET payment_status = 'REFUNDED', return_status = 'FULL', updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok(serde_json::json!({
+        "sale_id": id,
+        "items_restocked": items.len(),
+    })))
+}

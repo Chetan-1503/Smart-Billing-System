@@ -1,0 +1,39 @@
+using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
+using SMart.POS.Infrastructure;
+using SMart.POS.LocalDatabase;
+using SMart.POS.Synchronization;
+using SMart.POS.ViewModels;
+
+namespace SMart.POS;
+
+public partial class App : System.Windows.Application
+{
+    public static ServiceProvider Services { get; private set; } = default!;
+
+    protected override void OnStartup(System.Windows.StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        var services = new ServiceCollection();
+        services.AddPosServices();
+        services.AddSingleton<MainWindow>();
+        services.AddSingleton<BillingViewModel>();
+        Services = services.BuildServiceProvider();
+
+        Services.GetRequiredService<SqliteConnectionFactory>().Initialize();
+
+        var syncEngine = Services.GetRequiredService<SyncEngine>();
+        syncEngine.Start();
+
+        var window = Services.GetRequiredService<MainWindow>();
+        MainWindow = window;
+        window.Show();
+    }
+
+    protected override void OnExit(System.Windows.ExitEventArgs e)
+    {
+        Services.GetRequiredService<SyncEngine>().Stop();
+        base.OnExit(e);
+    }
+}

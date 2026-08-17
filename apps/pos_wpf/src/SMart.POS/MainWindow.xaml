@@ -1,0 +1,11 @@
+<Window x:Class="SMart.POS.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="S-Mart POS"
+        Height="760" Width="1280"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
+        <ContentControl x:Name="MainContent" />
+    </Grid>
+</Window>

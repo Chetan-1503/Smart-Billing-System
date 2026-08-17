@@ -1,0 +1,178 @@
+use std::sync::Arc;
+
+use axum::{
+    extract::{Path, State},
+    routing::get,
+    Json, Router,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+use crate::common::errors::{require_pool, AppError};
+use crate::common::response::ApiResponse;
+use crate::config::AppState;
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/products", get(list_products).post(create_product))
+        .route("/products/{id}", get(get_product).put(update_product))
+        .route("/products/barcode/{barcode}", get(get_product_by_barcode))
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
+pub struct Product {
+    pub id: Uuid,
+    pub sku: String,
+    pub barcode: Option<String>,
+    pub name: String,
+    pub mrp: f64,
+    pub cost_price: f64,
+    pub gst_rate: f64,
+    pub stock_quantity: i32,
+    pub is_active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProductRequest {
+    pub sku: String,
+    pub name: String,
+    pub mrp: f64,
+    pub cost_price: f64,
+    pub barcode: Option<String>,
+    pub gst_rate: Option<f64>,
+    pub stock_quantity: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProductRequest {
+    pub name: Option<String>,
+    pub mrp: Option<f64>,
+    pub cost_price: Option<f64>,
+    pub barcode: Option<String>,
+    pub gst_rate: Option<f64>,
+    pub is_active: Option<bool>,
+}
+
+const PRODUCT_COLUMNS: &str =
+    "id, sku, barcode, name, mrp, cost_price, gst_rate, stock_quantity, is_active, created_at";
+
+pub async fn list_products(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ApiResponse<Vec<Product>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let products = sqlx::query_as::<_, Product>(&format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE is_active = TRUE ORDER BY name ASC"
+    ))
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(products))
+}
+
+pub async fn get_product(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Product>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let product = sqlx::query_as::<_, Product>(&format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
+
+    Ok(ApiResponse::ok(product))
+}
+
+pub async fn get_product_by_barcode(
+    State(state): State<Arc<AppState>>,
+    Path(barcode): Path<String>,
+) -> Result<Json<ApiResponse<Product>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let product = sqlx::query_as::<_, Product>(&format!(
+        r#"
+        SELECT p.{PRODUCT_COLUMNS}
+        FROM products p
+        LEFT JOIN product_barcodes pb ON pb.product_id = p.id
+        WHERE p.barcode = $1 OR pb.barcode = $1
+        ORDER BY pb.is_primary DESC
+        LIMIT 1
+        "#
+    ))
+    .bind(&barcode)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Product not found for barcode".to_string()))?;
+
+    Ok(ApiResponse::ok(product))
+}
+
+pub async fn create_product(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateProductRequest>,
+) -> Result<Json<ApiResponse<Product>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let gst_rate = req.gst_rate.unwrap_or(18.0);
+    let stock_qty = req.stock_quantity.unwrap_or(0);
+
+    let product = sqlx::query_as::<_, Product>(&format!(
+        r#"
+        INSERT INTO products (sku, barcode, name, mrp, cost_price, gst_rate, stock_quantity, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+        RETURNING {PRODUCT_COLUMNS}
+        "#
+    ))
+    .bind(&req.sku)
+    .bind(&req.barcode)
+    .bind(&req.name)
+    .bind(req.mrp)
+    .bind(req.cost_price)
+    .bind(gst_rate)
+    .bind(stock_qty)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(ApiResponse::ok_with_message(product, "Product created"))
+}
+
+pub async fn update_product(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateProductRequest>,
+) -> Result<Json<ApiResponse<Product>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let product = sqlx::query_as::<_, Product>(&format!(
+        r#"
+        UPDATE products SET
+            name = COALESCE($2, name),
+            mrp = COALESCE($3, mrp),
+            cost_price = COALESCE($4, cost_price),
+            barcode = COALESCE($5, barcode),
+            gst_rate = COALESCE($6, gst_rate),
+            is_active = COALESCE($7, is_active)
+        WHERE id = $1
+        RETURNING {PRODUCT_COLUMNS}
+        "#
+    ))
+    .bind(id)
+    .bind(&req.name)
+    .bind(req.mrp)
+    .bind(req.cost_price)
+    .bind(&req.barcode)
+    .bind(req.gst_rate)
+    .bind(req.is_active)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
+
+    Ok(ApiResponse::ok_with_message(product, "Product updated"))
+}

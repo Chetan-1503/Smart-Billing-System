@@ -1,5 +1,3 @@
-use serde::Deserialize;
-
 /// Central application configuration loaded from environment variables.
 #[derive(Debug, Clone)]
 pub struct AppConfig {

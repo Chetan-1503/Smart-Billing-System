@@ -1,4 +1,4 @@
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{FromRef, FromRequestParts, State};
 use axum::http::request::Parts;
 use jsonwebtoken::{decode, DecodingKey, Validation};
 use std::sync::Arc;
@@ -21,8 +21,8 @@ pub struct AuthUser {
 
 impl<S> FromRequestParts<S> for AuthUser
 where
-    Arc<AppState>: FromRequestParts<S, Rejection = std::convert::Infallible>,
     S: Send + Sync,
+    Arc<AppState>: FromRef<S>,
 {
     type Rejection = AppError;
 

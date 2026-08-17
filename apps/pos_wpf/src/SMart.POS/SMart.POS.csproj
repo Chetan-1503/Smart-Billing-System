@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>SMart.POS</RootNamespace>
+    <AssemblyName>SMart.POS</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\SMart.POS.Application\SMart.POS.Application.csproj" />
+    <ProjectReference Include="..\SMart.POS.Domain\SMart.POS.Domain.csproj" />
+    <ProjectReference Include="..\SMart.POS.Hardware\SMart.POS.Hardware.csproj" />
+    <ProjectReference Include="..\SMart.POS.Infrastructure\SMart.POS.Infrastructure.csproj" />
+    <ProjectReference Include="..\SMart.POS.LocalDatabase\SMart.POS.LocalDatabase.csproj" />
+    <ProjectReference Include="..\SMart.POS.Networking\SMart.POS.Networking.csproj" />
+    <ProjectReference Include="..\SMart.POS.Synchronization\SMart.POS.Synchronization.csproj" />
+  </ItemGroup>
+</Project>
