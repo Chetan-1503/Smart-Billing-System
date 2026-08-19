@@ -29,6 +29,7 @@ pub struct Product {
     pub name: String,
     pub mrp: f64,
     pub cost_price: f64,
+    pub selling_price: f64,
     pub gst_rate: f64,
     pub stock_quantity: i32,
     pub is_active: bool,
@@ -42,6 +43,7 @@ pub struct CreateProductRequest {
     pub mrp: f64,
     pub cost_price: f64,
     pub barcode: Option<String>,
+    pub selling_price: Option<f64>,
     pub gst_rate: Option<f64>,
     pub stock_quantity: Option<i32>,
 }
@@ -51,13 +53,14 @@ pub struct UpdateProductRequest {
     pub name: Option<String>,
     pub mrp: Option<f64>,
     pub cost_price: Option<f64>,
+    pub selling_price: Option<f64>,
     pub barcode: Option<String>,
     pub gst_rate: Option<f64>,
     pub is_active: Option<bool>,
 }
 
 const PRODUCT_COLUMNS: &str =
-    "id, sku, barcode, name, mrp, cost_price, gst_rate, stock_quantity, is_active, created_at";
+    "id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active, created_at";
 
 pub async fn list_products(
     State(state): State<Arc<AppState>>,
@@ -122,11 +125,12 @@ pub async fn create_product(
 
     let gst_rate = req.gst_rate.unwrap_or(18.0);
     let stock_qty = req.stock_quantity.unwrap_or(0);
+    let selling_price = req.selling_price.unwrap_or_else(|| req.mrp);
 
     let product = sqlx::query_as::<_, Product>(&format!(
         r#"
-        INSERT INTO products (sku, barcode, name, mrp, cost_price, gst_rate, stock_quantity, is_active)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+        INSERT INTO products (sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
         RETURNING {PRODUCT_COLUMNS}
         "#
     ))
@@ -135,6 +139,7 @@ pub async fn create_product(
     .bind(&req.name)
     .bind(req.mrp)
     .bind(req.cost_price)
+    .bind(selling_price)
     .bind(gst_rate)
     .bind(stock_qty)
     .fetch_one(pool)
@@ -156,9 +161,10 @@ pub async fn update_product(
             name = COALESCE($2, name),
             mrp = COALESCE($3, mrp),
             cost_price = COALESCE($4, cost_price),
-            barcode = COALESCE($5, barcode),
-            gst_rate = COALESCE($6, gst_rate),
-            is_active = COALESCE($7, is_active)
+            selling_price = COALESCE($5, selling_price),
+            barcode = COALESCE($6, barcode),
+            gst_rate = COALESCE($7, gst_rate),
+            is_active = COALESCE($8, is_active)
         WHERE id = $1
         RETURNING {PRODUCT_COLUMNS}
         "#
@@ -167,6 +173,7 @@ pub async fn update_product(
     .bind(&req.name)
     .bind(req.mrp)
     .bind(req.cost_price)
+    .bind(req.selling_price)
     .bind(&req.barcode)
     .bind(req.gst_rate)
     .bind(req.is_active)

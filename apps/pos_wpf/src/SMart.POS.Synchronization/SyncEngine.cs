@@ -126,7 +126,7 @@ public sealed class SyncEngine
             Name = p.Name,
             Mrp = p.Mrp,
             CostPrice = p.CostPrice,
-            SellingPrice = p.CostPrice > 0 ? p.CostPrice : p.Mrp,
+            SellingPrice = p.SellingPrice > 0 ? p.SellingPrice : p.Mrp,
             GstRate = p.GstRate,
             StockQuantity = p.StockQuantity,
             IsActive = p.IsActive,

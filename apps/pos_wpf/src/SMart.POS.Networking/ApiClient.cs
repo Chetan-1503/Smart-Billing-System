@@ -139,6 +139,9 @@ public sealed class ProductDto
     [JsonPropertyName("cost_price")]
     public decimal CostPrice { get; set; }
 
+    [JsonPropertyName("selling_price")]
+    public decimal SellingPrice { get; set; }
+
     [JsonPropertyName("gst_rate")]
     public decimal GstRate { get; set; }
 
