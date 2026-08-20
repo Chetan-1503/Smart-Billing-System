@@ -19,11 +19,11 @@ class _ProductsScreenState extends State<ProductsScreen> {
   @override
   void initState() {
     super.initState();
-    _future = AuthScope.of(context).api.getProducts();
+    _future = AuthScope.read(context).api.getProducts();
   }
 
   Future<void> _lookupBarcode(String barcode) async {
-    final api = AuthScope.of(context).api;
+    final api = AuthScope.read(context).api;
     try {
       final product = await api.getProductByBarcode(barcode.trim());
       if (!mounted) return;
@@ -38,7 +38,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
     }
   }
 
-  void _refresh() => setState(() => _future = AuthScope.of(context).api.getProducts());
+  void _refresh() {
+    final f = AuthScope.read(context).api.getProducts();
+    setState(() => _future = f);
+  }
 
   @override
   Widget build(BuildContext context) {

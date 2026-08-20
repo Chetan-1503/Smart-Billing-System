@@ -18,28 +18,34 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _future = AuthScope.read(context).api.getPurchases();
+    _loadSuppliers();
   }
 
-  Future<void> _load() async {
-    final api = AuthScope.of(context).api;
+  Future<void> _loadSuppliers() async {
+    final api = AuthScope.read(context).api;
     try {
       final suppliers = await api.getSuppliers();
-      _suppliers = {for (final s in suppliers) s.id: s};
+      if (!mounted) return;
+      setState(() {
+        _suppliers = {for (final s in suppliers) s.id: s};
+      });
     } catch (_) {}
-    if (!mounted) return;
-    setState(() => _future = api.getPurchases());
+  }
+
+  void _reload() {
+    setState(() => _future = AuthScope.read(context).api.getPurchases());
   }
 
   Future<void> _receive(Purchase purchase) async {
-    final api = AuthScope.of(context).api;
+    final api = AuthScope.read(context).api;
     try {
       final res = await api.receivePurchase(purchase.id);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${purchase.purchaseNo} received: ${res['items_received']} items')),
       );
-      setState(() => _future = api.getPurchases());
+      _reload();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Receive failed: $e')));
@@ -61,7 +67,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
               children: [
                 Text(snap.error.toString(), textAlign: TextAlign.center),
                 const SizedBox(height: 8),
-                FilledButton(onPressed: _load, child: const Text('Retry')),
+                FilledButton(onPressed: _reload, child: const Text('Retry')),
               ],
             ),
           );
@@ -71,7 +77,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           return const Center(child: Text('No purchase orders yet.'));
         }
         return RefreshIndicator(
-          onRefresh: () async => _load(),
+          onRefresh: () async => _reload(),
           child: ListView.builder(
             padding: const EdgeInsets.all(8),
             itemCount: purchases.length,

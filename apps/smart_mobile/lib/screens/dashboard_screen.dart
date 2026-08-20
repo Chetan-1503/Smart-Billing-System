@@ -21,7 +21,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<_DashboardData> _load() async {
-    final api = AuthScope.of(context).api;
+    final api = AuthScope.read(context).api;
     final sales = await api.getSalesReport();
     final products = await api.getProducts();
     final inventory = await api.getInventory();
@@ -45,8 +45,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _future = _load());
-    await _future;
+    final f = _load();
+    setState(() => _future = f);
+    await f;
   }
 
   @override

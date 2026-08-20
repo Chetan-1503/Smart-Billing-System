@@ -17,10 +17,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
-    _future = AuthScope.of(context).api.getInventory();
+    _future = AuthScope.read(context).api.getInventory();
   }
 
-  void _refresh() => setState(() => _future = AuthScope.of(context).api.getInventory());
+  void _refresh() {
+    final f = AuthScope.read(context).api.getInventory();
+    setState(() => _future = f);
+  }
 
   Future<void> _adjust(InventoryRow row) async {
     final qtyCtrl = TextEditingController();

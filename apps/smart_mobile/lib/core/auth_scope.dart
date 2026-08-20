@@ -10,4 +10,10 @@ class AuthScope extends InheritedNotifier<AuthState> {
     assert(scope != null, 'AuthScope not found in widget tree');
     return scope!.notifier!;
   }
+
+  static AuthState read(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<AuthScope>();
+    assert(scope != null, 'AuthScope not found in widget tree');
+    return scope!.notifier!;
+  }
 }
