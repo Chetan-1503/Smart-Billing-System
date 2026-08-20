@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, State},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use chrono::{DateTime, Utc};
@@ -18,6 +18,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/suppliers", get(list_suppliers).post(create_supplier))
         .route("/suppliers/{id}", get(get_supplier))
+        .route("/suppliers/{id}/payments", get(list_supplier_payments).post(record_supplier_payment))
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -105,4 +106,100 @@ pub async fn create_supplier(
     .await?;
 
     Ok(ApiResponse::ok_with_message(supplier, "Supplier created"))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct SupplierPayment {
+    pub id: Uuid,
+    pub supplier_id: Uuid,
+    pub purchase_id: Option<Uuid>,
+    pub payment_no: String,
+    pub amount: f64,
+    pub payment_method: String,
+    pub reference: Option<String>,
+    pub paid_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecordSupplierPaymentRequest {
+    pub amount: f64,
+    pub payment_method: Option<String>,
+    pub purchase_id: Option<Uuid>,
+    pub reference: Option<String>,
+    pub recorded_by: Option<Uuid>,
+}
+
+pub async fn record_supplier_payment(
+    State(state): State<Arc<AppState>>,
+    Path(supplier_id): Path<Uuid>,
+    Json(req): Json<RecordSupplierPaymentRequest>,
+) -> Result<Json<ApiResponse<SupplierPayment>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    if req.amount <= 0.0 {
+        return Err(AppError::BadRequest("Payment amount must be positive".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let exists: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM suppliers WHERE id = $1 AND is_active = TRUE")
+            .bind(supplier_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Supplier not found".to_string()));
+    }
+
+    let payment_no = format!("SUPPAY-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+
+    let payment = sqlx::query_as::<_, SupplierPayment>(
+        r#"
+        INSERT INTO supplier_payments (supplier_id, purchase_id, payment_no, amount, payment_method, reference, recorded_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, supplier_id, purchase_id, payment_no, amount, payment_method, reference, paid_at
+        "#,
+    )
+    .bind(supplier_id)
+    .bind(req.purchase_id)
+    .bind(&payment_no)
+    .bind(req.amount)
+    .bind(req.payment_method.clone().unwrap_or_else(|| "CASH".to_string()))
+    .bind(&req.reference)
+    .bind(req.recorded_by)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "UPDATE suppliers SET outstanding_amount = GREATEST(0, outstanding_amount - $1), updated_at = now() WHERE id = $2",
+    )
+    .bind(req.amount)
+    .bind(supplier_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok_with_message(payment, "Supplier payment recorded"))
+}
+
+pub async fn list_supplier_payments(
+    State(state): State<Arc<AppState>>,
+    Path(supplier_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Vec<SupplierPayment>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let payments = sqlx::query_as::<_, SupplierPayment>(
+        r#"
+        SELECT id, supplier_id, purchase_id, payment_no, amount, payment_method, reference, paid_at
+        FROM supplier_payments
+        WHERE supplier_id = $1
+        ORDER BY paid_at DESC
+        "#,
+    )
+    .bind(supplier_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(payments))
 }

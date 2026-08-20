@@ -10,6 +10,7 @@ mod middleware;
 mod payments;
 mod products;
 mod purchases;
+mod realtime;
 mod reports;
 mod returns;
 mod suppliers;
@@ -33,7 +34,10 @@ async fn main() {
     let server_port = config.server_port;
     let pool = create_pool(&config.database_url).await;
 
-    let state = Arc::new(AppState { config, pool });
+    let (events, _) =
+        tokio::sync::broadcast::channel::<String>(realtime::EVENT_CHANNEL_CAPACITY);
+
+    let state = Arc::new(AppState { config, pool, events });
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -54,6 +58,7 @@ async fn main() {
         .merge(returns::router())
         .merge(reports::router())
         .merge(sync::router())
+        .merge(realtime::router())
         .merge(audit::router())
         .layer(cors)
         .with_state(state);

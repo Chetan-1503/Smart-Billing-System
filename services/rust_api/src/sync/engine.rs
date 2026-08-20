@@ -1,14 +1,24 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use serde_json::Value;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
+
+use crate::config::AppState;
+use crate::realtime::publish;
 
 use super::{SyncEvent, SyncIngestResult};
 
 pub async fn process_sync_envelope(
-    pool: &PgPool,
+    state: &Arc<AppState>,
     events: Vec<SyncEvent>,
 ) -> Result<SyncIngestResult, String> {
+    let pool = state
+        .pool
+        .as_ref()
+        .ok_or_else(|| "Database pool not configured".to_string())?;
+
     let mut accepted = 0;
     let mut processed = 0;
     let mut skipped = 0;
@@ -55,15 +65,18 @@ pub async fn process_sync_envelope(
         if event.event_type == "SALE_CREATED" {
             let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
-            if let Err(err) = handle_sale_created_event(&mut tx, &event.payload).await {
-                tracing::error!("Failed to process sale event {}: {}", event.event_id, err);
-                sqlx::query("UPDATE sync_events SET status = 'failed' WHERE id = $1")
-                    .bind(sync_event_id)
-                    .execute(pool)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                continue;
-            }
+            let outcome = match handle_sale_created_event(&mut tx, &event.payload).await {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    tracing::error!("Failed to process sale event {}: {}", event.event_id, err);
+                    sqlx::query("UPDATE sync_events SET status = 'failed' WHERE id = $1")
+                        .bind(sync_event_id)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    continue;
+                }
+            };
 
             tx.commit().await.map_err(|e| e.to_string())?;
 
@@ -72,6 +85,27 @@ pub async fn process_sync_envelope(
                 .execute(pool)
                 .await
                 .map_err(|e| e.to_string())?;
+
+            publish(state, "SALE_CREATED", serde_json::json!({
+                "sale_id": outcome.sale_id,
+                "bill_no": outcome.bill_no,
+                "grand_total": outcome.grand_total,
+                "device_id": event.device_id,
+            }));
+
+            publish(state, "PAYMENT_RECEIVED", serde_json::json!({
+                "sale_id": outcome.sale_id,
+                "amount": outcome.payment_amount,
+                "method": outcome.payment_method,
+            }));
+
+            for (product_id, sku, new_stock) in outcome.stock_updates {
+                publish(state, "STOCK_UPDATED", serde_json::json!({
+                    "product_id": product_id,
+                    "sku": sku,
+                    "new_stock": new_stock,
+                }));
+            }
 
             processed += 1;
         } else {
@@ -87,10 +121,19 @@ pub async fn process_sync_envelope(
     })
 }
 
+struct SaleOutcome {
+    sale_id: Uuid,
+    bill_no: String,
+    grand_total: f64,
+    payment_method: String,
+    payment_amount: f64,
+    stock_updates: Vec<(Uuid, String, i32)>,
+}
+
 async fn handle_sale_created_event(
     tx: &mut Transaction<'_, Postgres>,
     payload: &Value,
-) -> Result<(), String> {
+) -> Result<SaleOutcome, String> {
     let bill_no = payload["bill_no"]
         .as_str()
         .unwrap_or("INV-UNK")
@@ -111,6 +154,7 @@ async fn handle_sale_created_event(
 
     let sale_id = Uuid::new_v4();
     let system_user_id = Uuid::nil();
+    let mut stock_updates: Vec<(Uuid, String, i32)> = Vec::new();
 
     sqlx::query(
         r#"
@@ -122,7 +166,7 @@ async fn handle_sale_created_event(
         "#,
     )
     .bind(sale_id)
-    .bind(bill_no)
+    .bind(&bill_no)
     .bind(device_id)
     .bind(system_user_id)
     .bind(customer_name)
@@ -138,6 +182,23 @@ async fn handle_sale_created_event(
     .execute(&mut **tx)
     .await
     .map_err(|e| format!("Insert sales error: {}", e))?;
+
+    // Payment record — derive the dominant tender method from the split.
+    let (method, amount) = payment_method_from_split(payment_split, grand_total);
+    let payment_no = format!("PAY-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+    sqlx::query(
+        r#"
+        INSERT INTO payments (sale_id, payment_no, amount, payment_method, status)
+        VALUES ($1, $2, $3, $4, 'PAID')
+        "#,
+    )
+    .bind(sale_id)
+    .bind(&payment_no)
+    .bind(amount)
+    .bind(method)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| format!("Insert payment error: {}", e))?;
 
     if let Some(items) = payload["items"].as_array() {
         for item in items {
@@ -171,15 +232,59 @@ async fn handle_sale_created_event(
             .map_err(|e| format!("Insert sale_item error: {}", e))?;
 
             if !sku.is_empty() {
-                sqlx::query("UPDATE products SET stock_quantity = stock_quantity - $1 WHERE sku = $2")
-                    .bind(qty)
-                    .bind(sku)
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(|e| format!("Deduct stock error: {}", e))?;
+                let updated: Option<(Uuid, i32)> = sqlx::query_as(
+                    "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE sku = $2 RETURNING id, stock_quantity",
+                )
+                .bind(qty)
+                .bind(sku)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|e| format!("Deduct stock error: {}", e))?;
+
+                if let Some((product_id, new_stock)) = updated {
+                    stock_updates.push((product_id, sku.to_string(), new_stock));
+                }
             }
         }
     }
 
-    Ok(())
+    let (payment_method, payment_amount) = payment_method_from_split(payment_split, grand_total);
+
+    Ok(SaleOutcome {
+        sale_id,
+        bill_no,
+        grand_total,
+        payment_method,
+        payment_amount,
+        stock_updates,
+    })
+}
+
+fn payment_method_from_split(split: Option<&Value>, grand_total: f64) -> (String, f64) {
+    let Some(split) = split else {
+        return ("CASH".to_string(), grand_total);
+    };
+
+    let get = |key: &str| split[key].as_f64().unwrap_or(0.0);
+    let cash = get("cash");
+    let upi = get("upi");
+    let card = get("card");
+    let credit = get("credit");
+
+    let paid = cash + upi + card + credit;
+    let amount = if paid > 0.0 { paid } else { grand_total };
+
+    let method = if cash > 0.0 && (upi + card + credit) > 0.0 {
+        "MIXED"
+    } else if upi > 0.0 {
+        "UPI"
+    } else if card > 0.0 {
+        "CARD"
+    } else if credit > 0.0 {
+        "CREDIT"
+    } else {
+        "CASH"
+    };
+
+    (method.to_string(), amount)
 }

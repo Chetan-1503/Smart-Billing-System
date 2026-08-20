@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -145,6 +146,13 @@ pub async fn create_product(
     .fetch_one(pool)
     .await?;
 
+    publish(&state, "PRODUCT_UPDATED", serde_json::json!({
+        "product_id": product.id,
+        "sku": product.sku,
+        "name": product.name,
+        "selling_price": product.selling_price,
+    }));
+
     Ok(ApiResponse::ok_with_message(product, "Product created"))
 }
 
@@ -180,6 +188,14 @@ pub async fn update_product(
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
+
+    publish(&state, "PRODUCT_UPDATED", serde_json::json!({
+        "product_id": product.id,
+        "sku": product.sku,
+        "name": product.name,
+        "selling_price": product.selling_price,
+        "is_active": product.is_active,
+    }));
 
     Ok(ApiResponse::ok_with_message(product, "Product updated"))
 }

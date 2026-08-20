@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -117,15 +118,51 @@ pub async fn create_return(
     let return_no = format!("RET-{}", Uuid::new_v4().simple().to_string().to_uppercase());
     let return_type = req.return_type.unwrap_or_else(|| "REFUND".to_string());
 
-    let mut grand_total: f64 = 0.0;
-    let mut items: Vec<ReturnItem> = Vec::with_capacity(req.items.len());
+    // Resolve the customer from the original sale (when present)
+    let customer_id: Option<Uuid> = sqlx::query_scalar("SELECT customer_id FROM sales WHERE id = $1")
+        .bind(req.original_sale_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
+    let mut grand_total: f64 = 0.0;
+    let mut line_items: Vec<(Uuid, Uuid, i32, f64, f64, Option<String>)> =
+        Vec::with_capacity(req.items.len());
+
+    // First pass — compute totals so the parent row can be inserted before children
     for item in &req.items {
         let line_total = item.quantity as f64 * item.unit_price;
         grand_total += line_total;
+        line_items.push((
+            Uuid::new_v4(),
+            item.product_id,
+            item.quantity,
+            item.unit_price,
+            line_total,
+            item.reason.clone(),
+        ));
+    }
 
-        let item_id = Uuid::new_v4();
+    sqlx::query(
+        r#"
+        INSERT INTO returns (id, return_no, original_sale_id, customer_id, return_type, grand_total, refund_method, reason)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        "#,
+    )
+    .bind(return_id)
+    .bind(&return_no)
+    .bind(req.original_sale_id)
+    .bind(customer_id)
+    .bind(&return_type)
+    .bind(grand_total)
+    .bind(&req.refund_method)
+    .bind(&req.reason)
+    .execute(&mut *tx)
+    .await?;
 
+    let mut items: Vec<ReturnItem> = Vec::with_capacity(req.items.len());
+    let mut stock_updates: Vec<(Uuid, i32)> = Vec::with_capacity(req.items.len());
+
+    for (item_id, product_id, quantity, unit_price, line_total, reason) in &line_items {
         sqlx::query(
             r#"
             INSERT INTO return_items (id, return_id, product_id, quantity, unit_price, line_total, reason)
@@ -134,20 +171,26 @@ pub async fn create_return(
         )
         .bind(item_id)
         .bind(return_id)
-        .bind(item.product_id)
-        .bind(item.quantity)
-        .bind(item.unit_price)
+        .bind(product_id)
+        .bind(quantity)
+        .bind(unit_price)
         .bind(line_total)
-        .bind(&item.reason)
+        .bind(reason)
         .execute(&mut *tx)
         .await?;
 
         // Restock returned goods
-        sqlx::query("UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2")
-            .bind(item.quantity)
-            .bind(item.product_id)
-            .execute(&mut *tx)
-            .await?;
+        let new_stock: Option<i32> = sqlx::query_scalar(
+            "UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2 RETURNING stock_quantity",
+        )
+        .bind(quantity)
+        .bind(product_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(new_stock) = new_stock {
+            stock_updates.push((*product_id, new_stock));
+        }
 
         // Inventory ledger entry
         sqlx::query(
@@ -159,37 +202,21 @@ pub async fn create_return(
             "#,
         )
         .bind(return_id)
-        .bind(item.quantity)
-        .bind(item.product_id)
+        .bind(quantity)
+        .bind(product_id)
         .execute(&mut *tx)
         .await?;
 
         items.push(ReturnItem {
-            id: item_id,
+            id: *item_id,
             return_id,
-            product_id: item.product_id,
-            quantity: item.quantity,
-            unit_price: item.unit_price,
-            line_total,
-            reason: item.reason.clone(),
+            product_id: *product_id,
+            quantity: *quantity,
+            unit_price: *unit_price,
+            line_total: *line_total,
+            reason: reason.clone(),
         });
     }
-
-    sqlx::query(
-        r#"
-        INSERT INTO returns (id, return_no, original_sale_id, return_type, grand_total, refund_method, reason)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        "#,
-    )
-    .bind(return_id)
-    .bind(&return_no)
-    .bind(req.original_sale_id)
-    .bind(&return_type)
-    .bind(grand_total)
-    .bind(&req.refund_method)
-    .bind(&req.reason)
-    .execute(&mut *tx)
-    .await?;
 
     // Update original sale return status
     sqlx::query("UPDATE sales SET return_status = 'FULL', updated_at = now() WHERE id = $1")
@@ -197,13 +224,43 @@ pub async fn create_return(
         .execute(&mut *tx)
         .await?;
 
+    // Post the refund to the customer's ledger when the original sale had one
+    if let Some(cid) = customer_id {
+        sqlx::query(
+            r#"
+            INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes)
+            VALUES ($1, 'RETURN', $2, 0, 'RETURN', $3, $4)
+            "#,
+        )
+        .bind(cid)
+        .bind(-grand_total)
+        .bind(return_id)
+        .bind(&req.reason)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     tx.commit().await?;
+
+    publish(&state, "RETURN_CREATED", serde_json::json!({
+        "return_id": return_id,
+        "return_no": return_no,
+        "original_sale_id": req.original_sale_id,
+        "grand_total": grand_total,
+    }));
+
+    for (product_id, new_stock) in stock_updates {
+        publish(&state, "STOCK_UPDATED", serde_json::json!({
+            "product_id": product_id,
+            "new_stock": new_stock,
+        }));
+    }
 
     let return_record = ReturnRecord {
         id: return_id,
         return_no,
         original_sale_id: req.original_sale_id,
-        customer_id: None,
+        customer_id,
         return_type,
         grand_total,
         refund_method: req.refund_method,

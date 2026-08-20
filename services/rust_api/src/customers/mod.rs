@@ -18,6 +18,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/customers", get(list_customers).post(create_customer))
         .route("/customers/{id}", get(get_customer))
+        .route("/customers/{id}/transactions", get(list_customer_transactions))
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -103,4 +104,38 @@ pub async fn create_customer(
     .await?;
 
     Ok(ApiResponse::ok_with_message(customer, "Customer created"))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct CustomerTransaction {
+    pub id: Uuid,
+    pub customer_id: Uuid,
+    pub transaction_type: String,
+    pub amount: f64,
+    pub balance_after: f64,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<Uuid>,
+    pub notes: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn list_customer_transactions(
+    State(state): State<Arc<AppState>>,
+    Path(customer_id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Vec<CustomerTransaction>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let rows = sqlx::query_as::<_, CustomerTransaction>(
+        r#"
+        SELECT id, customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes, created_at
+        FROM customer_transactions
+        WHERE customer_id = $1
+        ORDER BY created_at DESC
+        "#,
+    )
+    .bind(customer_id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
 }

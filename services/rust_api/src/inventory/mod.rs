@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -155,6 +156,12 @@ pub async fn adjust_inventory(
     .await?;
 
     tx.commit().await?;
+
+    publish(&state, "STOCK_UPDATED", serde_json::json!({
+        "product_id": req.product_id,
+        "adjustment_qty": req.adjustment_qty,
+        "new_stock": after,
+    }));
 
     Ok(ApiResponse::ok(serde_json::json!({
         "product_id": req.product_id,

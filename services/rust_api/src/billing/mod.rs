@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -135,7 +136,9 @@ pub async fn create_sale(
     let mut item_discount_total: f64 = 0.0;
     let mut tax_total: f64 = 0.0;
 
-    let mut items: Vec<SaleItem> = Vec::with_capacity(req.items.len());
+    // First pass — compute totals so the parent row can be inserted before children
+    let mut line_items: Vec<(Uuid, String, String, i32, f64, f64, f64, f64)> =
+        Vec::with_capacity(req.items.len());
 
     for item in &req.items {
         let gst_rate = item.gst_rate.unwrap_or(0.0);
@@ -147,68 +150,16 @@ pub async fn create_sale(
         item_discount_total += item_discount;
         tax_total += tax_amount;
 
-        let item_id = Uuid::new_v4();
-
-        sqlx::query(
-            r#"
-            INSERT INTO sale_items (id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            "#,
-        )
-        .bind(item_id)
-        .bind(sale_id)
-        .bind(&item.sku)
-        .bind(&item.product_name)
-        .bind(item.quantity)
-        .bind(item.unit_price)
-        .bind(item_discount)
-        .bind(gst_rate)
-        .bind(line_total)
-        .execute(&mut *tx)
-        .await?;
-
-        items.push(SaleItem {
-            id: item_id,
-            sale_id,
-            sku: item.sku.clone(),
-            product_name: item.product_name.clone(),
-            quantity: item.quantity,
-            unit_price: item.unit_price,
-            discount_amount: item_discount,
+        line_items.push((
+            Uuid::new_v4(),
+            item.sku.clone(),
+            item.product_name.clone(),
+            item.quantity,
+            item.unit_price,
+            item_discount,
             gst_rate,
             line_total,
-        });
-
-        // Reduce inventory atomically — never below available stock.
-        let result = sqlx::query(
-            "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE sku = $2 AND stock_quantity >= $1",
-        )
-        .bind(item.quantity)
-        .bind(&item.sku)
-        .execute(&mut *tx)
-        .await?;
-
-        if result.rows_affected() == 0 {
-            return Err(AppError::Conflict(format!(
-                "Insufficient stock for SKU {}",
-                item.sku
-            )));
-        }
-
-        // Inventory ledger entry
-        sqlx::query(
-            r#"
-            INSERT INTO inventory_transactions
-                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
-            SELECT id, 'SALE', 'SALE', $1, -$2, stock_quantity + $2, stock_quantity
-            FROM products WHERE sku = $3
-            "#,
-        )
-        .bind(sale_id)
-        .bind(item.quantity)
-        .bind(&item.sku)
-        .execute(&mut *tx)
-        .await?;
+        ));
     }
 
     let discount = req.discount_amount.unwrap_or(0.0) + item_discount_total;
@@ -233,15 +184,88 @@ pub async fn create_sale(
     .execute(&mut *tx)
     .await?;
 
+    let mut items: Vec<SaleItem> = Vec::with_capacity(req.items.len());
+    let mut stock_updates: Vec<(Uuid, String, i32)> = Vec::with_capacity(req.items.len());
+
+    for (item_id, sku, product_name, quantity, unit_price, item_discount, gst_rate, line_total) in
+        &line_items
+    {
+        sqlx::query(
+            r#"
+            INSERT INTO sale_items (id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            "#,
+        )
+        .bind(item_id)
+        .bind(sale_id)
+        .bind(sku)
+        .bind(product_name)
+        .bind(quantity)
+        .bind(unit_price)
+        .bind(item_discount)
+        .bind(gst_rate)
+        .bind(line_total)
+        .execute(&mut *tx)
+        .await?;
+
+        items.push(SaleItem {
+            id: *item_id,
+            sale_id,
+            sku: sku.clone(),
+            product_name: product_name.clone(),
+            quantity: *quantity,
+            unit_price: *unit_price,
+            discount_amount: *item_discount,
+            gst_rate: *gst_rate,
+            line_total: *line_total,
+        });
+
+        // Reduce inventory atomically — never below available stock.
+        let updated: Option<(Uuid, i32)> = sqlx::query_as(
+            "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE sku = $2 AND stock_quantity >= $1 RETURNING id, stock_quantity",
+        )
+        .bind(quantity)
+        .bind(sku)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((product_id, new_stock)) = updated else {
+            return Err(AppError::Conflict(format!(
+                "Insufficient stock for SKU {}",
+                sku
+            )));
+        };
+
+        stock_updates.push((product_id, sku.clone(), new_stock));
+
+        // Inventory ledger entry
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_transactions
+                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+            SELECT id, 'SALE', 'SALE', $1, -$2, stock_quantity + $2, stock_quantity
+            FROM products WHERE sku = $3
+            "#,
+        )
+        .bind(sale_id)
+        .bind(quantity)
+        .bind(sku)
+        .execute(&mut *tx)
+        .await?;
+    }
+
     // Payment record — always captured inside the same transaction
+    let payment_no = format!("PAY-{}", Uuid::new_v4().simple().to_string().to_uppercase());
     sqlx::query(
         r#"
-        INSERT INTO payments (sale_id, amount, payment_method, status)
-        VALUES ($1, $2, 'CASH', 'PAID')
+        INSERT INTO payments (sale_id, payment_no, amount, payment_method, status, received_by)
+        VALUES ($1, $2, $3, 'CASH', 'PAID', $4)
         "#,
     )
     .bind(sale_id)
+    .bind(&payment_no)
     .bind(grand_total)
+    .bind(req.cashier_id)
     .execute(&mut *tx)
     .await?;
 
@@ -262,6 +286,27 @@ pub async fn create_sale(
     .await?;
 
     tx.commit().await?;
+
+    publish(&state, "SALE_CREATED", serde_json::json!({
+        "sale_id": sale_id,
+        "bill_no": req.bill_no,
+        "grand_total": grand_total,
+        "counter_id": req.counter_id,
+    }));
+
+    publish(&state, "PAYMENT_RECEIVED", serde_json::json!({
+        "sale_id": sale_id,
+        "amount": grand_total,
+        "method": "CASH",
+    }));
+
+    for (product_id, sku, new_stock) in stock_updates {
+        publish(&state, "STOCK_UPDATED", serde_json::json!({
+            "product_id": product_id,
+            "sku": sku,
+            "new_stock": new_stock,
+        }));
+    }
 
     let sale = Sale {
         id: sale_id,

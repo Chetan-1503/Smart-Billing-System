@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -118,8 +119,9 @@ pub async fn create_purchase(
     let purchase_id = Uuid::new_v4();
     let mut subtotal: f64 = 0.0;
     let mut tax_total: f64 = 0.0;
-    let mut items: Vec<PurchaseItem> = Vec::with_capacity(req.items.len());
+    let mut line_items: Vec<(Uuid, Uuid, i32, f64, f64, f64)> = Vec::with_capacity(req.items.len());
 
+    // First pass — compute totals so the parent row can be inserted before children
     for item in &req.items {
         let gst_rate = item.gst_rate.unwrap_or(0.0);
         let line_total = item.quantity_ordered as f64 * item.unit_cost;
@@ -128,33 +130,14 @@ pub async fn create_purchase(
         subtotal += line_total;
         tax_total += tax_amount;
 
-        let item_id = Uuid::new_v4();
-
-        sqlx::query(
-            r#"
-            INSERT INTO purchase_items (id, purchase_id, product_id, quantity_ordered, unit_cost, tax_amount, line_total)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            "#,
-        )
-        .bind(item_id)
-        .bind(purchase_id)
-        .bind(item.product_id)
-        .bind(item.quantity_ordered)
-        .bind(item.unit_cost)
-        .bind(tax_amount)
-        .bind(line_total)
-        .execute(&mut *tx)
-        .await?;
-
-        items.push(PurchaseItem {
-            id: item_id,
-            purchase_id,
-            product_id: item.product_id,
-            quantity_ordered: item.quantity_ordered,
-            quantity_received: 0,
-            unit_cost: item.unit_cost,
+        line_items.push((
+            Uuid::new_v4(),
+            item.product_id,
+            item.quantity_ordered,
+            item.unit_cost,
+            tax_amount,
             line_total,
-        });
+        ));
     }
 
     let discount = req.discount_amount.unwrap_or(0.0);
@@ -177,7 +160,53 @@ pub async fn create_purchase(
     .execute(&mut *tx)
     .await?;
 
+    let mut items: Vec<PurchaseItem> = Vec::with_capacity(req.items.len());
+
+    for (item_id, product_id, quantity_ordered, unit_cost, tax_amount, line_total) in &line_items {
+        sqlx::query(
+            r#"
+            INSERT INTO purchase_items (id, purchase_id, product_id, quantity_ordered, unit_cost, tax_amount, line_total)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            "#,
+        )
+        .bind(item_id)
+        .bind(purchase_id)
+        .bind(product_id)
+        .bind(quantity_ordered)
+        .bind(unit_cost)
+        .bind(tax_amount)
+        .bind(line_total)
+        .execute(&mut *tx)
+        .await?;
+
+        items.push(PurchaseItem {
+            id: *item_id,
+            purchase_id,
+            product_id: *product_id,
+            quantity_ordered: *quantity_ordered,
+            quantity_received: 0,
+            unit_cost: *unit_cost,
+            line_total: *line_total,
+        });
+    }
+
+    // Track the payable on the supplier's account
+    sqlx::query(
+        "UPDATE suppliers SET outstanding_amount = outstanding_amount + $1, updated_at = now() WHERE id = $2",
+    )
+    .bind(grand_total)
+    .bind(req.supplier_id)
+    .execute(&mut *tx)
+    .await?;
+
     tx.commit().await?;
+
+    publish(&state, "PURCHASE_CREATED", serde_json::json!({
+        "purchase_id": purchase_id,
+        "purchase_no": req.purchase_no,
+        "supplier_id": req.supplier_id,
+        "grand_total": grand_total,
+    }));
 
     let purchase = Purchase {
         id: purchase_id,
@@ -210,6 +239,8 @@ pub async fn receive_purchase(
     .fetch_all(&mut *tx)
     .await?;
 
+    let mut stock_updates: Vec<(Uuid, i32)> = Vec::new();
+
     for item in &items {
         if item.quantity_received >= item.quantity_ordered {
             continue;
@@ -218,11 +249,17 @@ pub async fn receive_purchase(
         let to_receive = item.quantity_ordered - item.quantity_received;
 
         // Add to inventory atomically
-        sqlx::query("UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2")
-            .bind(to_receive)
-            .bind(item.product_id)
-            .execute(&mut *tx)
-            .await?;
+        let new_stock: Option<i32> = sqlx::query_scalar(
+            "UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2 RETURNING stock_quantity",
+        )
+        .bind(to_receive)
+        .bind(item.product_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some(new_stock) = new_stock {
+            stock_updates.push((item.product_id, new_stock));
+        }
 
         sqlx::query("UPDATE purchase_items SET quantity_received = quantity_ordered WHERE id = $1")
             .bind(item.id)
@@ -253,6 +290,18 @@ pub async fn receive_purchase(
     .await?;
 
     tx.commit().await?;
+
+    publish(&state, "PURCHASE_RECEIVED", serde_json::json!({
+        "purchase_id": id,
+        "items_received": items.len(),
+    }));
+
+    for (product_id, new_stock) in stock_updates {
+        publish(&state, "STOCK_UPDATED", serde_json::json!({
+            "product_id": product_id,
+            "new_stock": new_stock,
+        }));
+    }
 
     Ok(ApiResponse::ok(serde_json::json!({
         "purchase_id": id,

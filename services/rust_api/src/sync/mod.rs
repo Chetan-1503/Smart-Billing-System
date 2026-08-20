@@ -77,9 +77,7 @@ pub async fn push_sync_events(
         return Err(AppError::BadRequest("Envelope is empty".to_string()));
     }
 
-    let pool = require_pool(&state.pool)?;
-
-    let result = engine::process_sync_envelope(pool, envelope.events)
+    let result = engine::process_sync_envelope(&state, envelope.events)
         .await
         .map_err(AppError::Internal)?;
 

@@ -42,4 +42,6 @@ impl AppConfig {
 pub struct AppState {
     pub config: AppConfig,
     pub pool: Option<sqlx::PgPool>,
+    /// Broadcast channel used to push real-time events to WebSocket clients.
+    pub events: tokio::sync::broadcast::Sender<String>,
 }
