@@ -1,6 +1,6 @@
 import React from 'react';
 import { useApi } from '../hooks/useApi';
-import { DailySalesRow, ProfitReportRow } from '../api/types';
+import type { DailySalesRow, ProfitReportRow } from '../api/types';
 import { 
   LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar 
 } from 'recharts';

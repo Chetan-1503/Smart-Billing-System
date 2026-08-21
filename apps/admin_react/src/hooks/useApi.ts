@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '../api/client';
-import { ApiResponse } from '../api/types';
+import type { ApiResponse } from '../api/types';
 
 interface UseApiResult<T> {
   data: T | null;

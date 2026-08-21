@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { apiClient } from '../api/client';
-import { LoginRequest, TokenResponse } from '../api/types';
+import type { LoginRequest, TokenResponse } from '../api/types';
 
 interface User {
   user_id: string;
