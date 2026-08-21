@@ -1,0 +1,112 @@
+import React, { useState } from 'react';
+import { useAuth } from '../context/AuthContext';
+import { Navigate, useNavigate } from 'react-router-dom';
+
+export const LoginPage: React.FC = () => {
+  const { user, login } = useAuth();
+  const navigate = useNavigate();
+  
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  if (user) {
+    return <Navigate to="/" replace />;
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+
+    try {
+      await login({ username, password });
+      navigate('/');
+    } catch (err: any) {
+      setError(err.message || 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{
+      minHeight: '100vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      background: 'var(--bg-base)',
+      backgroundImage: 'radial-gradient(circle at top right, rgba(0, 212, 170, 0.1), transparent 40%), radial-gradient(circle at bottom left, rgba(0, 180, 216, 0.1), transparent 40%)'
+    }}>
+      <div className="glass-panel animate-slide-up" style={{
+        width: '100%',
+        maxWidth: '400px',
+        padding: 'var(--space-8) var(--space-6)'
+      }}>
+        <div style={{ textAlign: 'center', marginBottom: 'var(--space-6)' }}>
+          <h1 style={{ 
+            fontSize: '2rem', 
+            fontWeight: 700,
+            background: 'var(--accent-gradient)',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            marginBottom: 'var(--space-2)'
+          }}>
+            S-Mart ERP
+          </h1>
+          <p style={{ color: 'var(--text-secondary)' }}>Sign in to your account</p>
+        </div>
+
+        {error && (
+          <div style={{
+            background: 'rgba(239, 68, 68, 0.1)',
+            border: '1px solid rgba(239, 68, 68, 0.2)',
+            color: 'var(--status-error)',
+            padding: 'var(--space-3)',
+            borderRadius: 'var(--radius-md)',
+            marginBottom: 'var(--space-4)',
+            fontSize: '0.875rem'
+          }}>
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit}>
+          <div className="input-group">
+            <label className="input-label" htmlFor="username">Username</label>
+            <input
+              id="username"
+              type="text"
+              className="input-field"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+          </div>
+          
+          <div className="input-group" style={{ marginBottom: 'var(--space-6)' }}>
+            <label className="input-label" htmlFor="password">Password</label>
+            <input
+              id="password"
+              type="password"
+              className="input-field"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
+
+          <button 
+            type="submit" 
+            className="btn btn-primary" 
+            style={{ width: '100%', padding: 'var(--space-3)' }}
+            disabled={loading}
+          >
+            {loading ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+};
