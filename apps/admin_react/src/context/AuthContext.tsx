@@ -26,9 +26,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const token = localStorage.getItem('access_token');
       if (token) {
         try {
-          const response = await apiClient.get<User>('/auth/me');
-          if (response.success) {
-            setUser(response.data);
+          const response = await apiClient.get<User>('/auth/me') as any;
+          if (response.user_id) {
+            setUser(response);
           }
         } catch (error) {
           console.error("Auth check failed", error);
@@ -44,13 +44,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const login = async (credentials: LoginRequest) => {
     try {
-      const response = await apiClient.post<TokenResponse>('/auth/login', credentials);
-      if (response.success && response.data) {
-        localStorage.setItem('access_token', response.data.access_token);
-        localStorage.setItem('refresh_token', response.data.refresh_token);
+      const response = await apiClient.post<TokenResponse>('/auth/login', credentials) as any;
+      if (response.access_token) {
+        localStorage.setItem('access_token', response.access_token);
+        localStorage.setItem('refresh_token', response.refresh_token);
         setUser({
-          user_id: response.data.username, // mapping for now, ideally we have user_id
-          role: response.data.role,
+          user_id: response.username,
+          role: response.role,
         });
       }
     } catch (error) {
