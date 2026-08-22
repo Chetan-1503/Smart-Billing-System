@@ -30,16 +30,43 @@ public partial class MainWindow : Window
 
     private void ShowLogin()
     {
-        var vm = new LoginViewModel(_auth, ShowBilling);
+        var vm = new LoginViewModel(_auth, ShowAfterLogin);
         MainContent.Content = new LoginView { DataContext = vm };
     }
 
     private void ShowBilling()
     {
-        _billingVm = _services.GetRequiredService<BillingViewModel>();
-        _billingView = new BillingView { DataContext = _billingVm };
+        _billingVm ??= _services.GetRequiredService<BillingViewModel>();
+        _billingView ??= new BillingView { DataContext = _billingVm };
         MainContent.Content = _billingView;
         _billingView.FocusSearch();
+    }
+
+    /// <summary>
+    /// Single-app routing: privileged roles get the full ERP shell
+    /// (native POS + embedded admin dashboard), everyone else goes straight to POS.
+    /// </summary>
+    private void ShowAfterLogin()
+    {
+        if (ShellView.CanAccessDashboard(_auth.Role))
+        {
+            _billingVm ??= _services.GetRequiredService<BillingViewModel>();
+            _billingView ??= new BillingView { DataContext = _billingVm };
+            var shell = new ShellView(_auth, _billingView, Logout);
+            MainContent.Content = shell;
+            _billingView.FocusSearch();
+        }
+        else
+        {
+            ShowBilling();
+        }
+    }
+
+    private void Logout()
+    {
+        _auth.Logout();
+        MainContent.Content = null;
+        ShowLogin();
     }
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)

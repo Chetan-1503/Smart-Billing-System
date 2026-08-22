@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Navigate, useNavigate } from 'react-router-dom';
+import { Moon, Sun } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
 
 export const LoginPage: React.FC = () => {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const { mode, toggleMode } = useTheme();
   
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -37,8 +40,16 @@ export const LoginPage: React.FC = () => {
       alignItems: 'center',
       justifyContent: 'center',
       background: 'var(--bg-base)',
-      backgroundImage: 'radial-gradient(circle at top right, rgba(0, 212, 170, 0.1), transparent 40%), radial-gradient(circle at bottom left, rgba(0, 180, 216, 0.1), transparent 40%)'
+      backgroundImage: 'radial-gradient(circle at top right, var(--accent-glow), transparent 40%), radial-gradient(circle at bottom left, var(--accent-glow), transparent 40%)'
     }}>
+      <button
+        className="icon-btn"
+        onClick={toggleMode}
+        title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        style={{ position: 'absolute', top: 'var(--space-5)', right: 'var(--space-5)' }}
+      >
+        {mode === 'dark' ? <Sun size={22} /> : <Moon size={22} />}
+      </button>
       <div className="glass-panel animate-slide-up" style={{
         width: '100%',
         maxWidth: '400px',

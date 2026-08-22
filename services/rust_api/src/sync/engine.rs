@@ -242,6 +242,22 @@ async fn handle_sale_created_event(
                 .map_err(|e| format!("Deduct stock error: {}", e))?;
 
                 if let Some((product_id, new_stock)) = updated {
+                    // Ledger entry — offline bills must appear in stock history too.
+                    sqlx::query(
+                        r#"
+                        INSERT INTO inventory_transactions
+                            (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+                        SELECT id, 'SALE', 'SALE_SYNC', $1, -$2, stock_quantity + $2, stock_quantity
+                        FROM products WHERE sku = $3
+                        "#,
+                    )
+                    .bind(sale_id)
+                    .bind(qty)
+                    .bind(sku)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|e| format!("Ledger insert error: {}", e))?;
+
                     stock_updates.push((product_id, sku.to_string(), new_stock));
                 }
             }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SMart.POS.Infrastructure;
 using SMart.POS.LocalDatabase;
 using SMart.POS.Synchronization;
+using SMart.POS.Theming;
 using SMart.POS.ViewModels;
 
 namespace SMart.POS;
@@ -14,6 +15,8 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(System.Windows.StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        ThemeService.ApplySaved();
 
         var services = new ServiceCollection();
         services.AddPosServices();

@@ -341,7 +341,21 @@ pub async fn cancel_sale(
     .await?;
 
     for item in &items {
-        // Restore inventory
+        // Restore inventory and capture the movement in the stock ledger.
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_transactions
+                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+            SELECT id, 'RETURN', 'SALE_CANCEL', $1, $2, stock_quantity, stock_quantity + $2
+            FROM products WHERE sku = $3
+            "#,
+        )
+        .bind(id)
+        .bind(item.quantity)
+        .bind(&item.sku)
+        .execute(&mut *tx)
+        .await?;
+
         sqlx::query("UPDATE products SET stock_quantity = stock_quantity + $1 WHERE sku = $2")
             .bind(item.quantity)
             .bind(&item.sku)

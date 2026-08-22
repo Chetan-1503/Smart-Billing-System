@@ -1,16 +1,38 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 namespace SMart.POS.Domain.Entities;
 
-public sealed class CartItem
+public sealed class CartItem : INotifyPropertyChanged
 {
+    private int _quantity;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     public CartItem(Product product, int quantity, decimal discountAmount = 0m)
     {
         Product = product;
-        Quantity = quantity;
+        _quantity = quantity;
         DiscountAmount = discountAmount;
     }
 
     public Product Product { get; }
-    public int Quantity { get; set; }
+
+    public int Quantity
+    {
+        get => _quantity;
+        set
+        {
+            if (_quantity == value)
+            {
+                return;
+            }
+
+            _quantity = value;
+            NotifyComputed();
+        }
+    }
+
     public decimal DiscountAmount { get; set; }
 
     public decimal GrossSubtotal => Product.SellingPrice * Quantity;
@@ -35,4 +57,17 @@ public sealed class CartItem
     public CartItem WithQuantity(int quantity) => new(Product, quantity, DiscountAmount);
 
     public CartItem WithDiscount(decimal discount) => new(Product, Quantity, discount);
+
+    private void NotifyComputed()
+    {
+        foreach (var name in new[]
+                 {
+                     nameof(Quantity), nameof(GrossSubtotal), nameof(TotalDiscount),
+                     nameof(NetSubtotal), nameof(TaxableAmount), nameof(TotalGst),
+                     nameof(CgstAmount), nameof(SgstAmount), nameof(LineTotal),
+                 })
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        }
+    }
 }

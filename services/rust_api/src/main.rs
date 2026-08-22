@@ -77,6 +77,10 @@ async fn main() {
         .merge(sync::router())
         .merge(realtime::router())
         .merge(audit::router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::middleware::rbac::rbac_guard,
+        ))
         .layer(axum::middleware::from_fn(
             crate::middleware::rate_limit::security_headers,
         ))
