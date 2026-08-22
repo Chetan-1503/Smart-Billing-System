@@ -40,9 +40,28 @@ export const Sidebar: React.FC = () => {
       left: 0,
       top: 0
     }}>
-      <div style={{ padding: 'var(--space-5)', borderBottom: '1px solid var(--border-medium)' }}>
-        <h1 style={{ 
-          fontSize: '1.5rem', 
+      <div style={{
+        padding: 'var(--space-5)',
+        borderBottom: '1px solid var(--border-medium)',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 'var(--space-3)'
+      }}>
+        <div style={{
+          width: '38px',
+          height: '38px',
+          borderRadius: 'var(--radius-md)',
+          background: 'var(--accent-gradient)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          boxShadow: '0 0 20px var(--accent-glow-strong)'
+        }}>
+          <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-inverse)' }}>S</span>
+        </div>
+        <h1 style={{
+          fontSize: '1.35rem',
           fontWeight: 700,
           background: 'var(--accent-gradient)',
           WebkitBackgroundClip: 'text',
@@ -56,18 +75,8 @@ export const Sidebar: React.FC = () => {
           <NavLink
             key={item.path}
             to={item.path}
-            style={({ isActive }) => ({
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--space-3)',
-              padding: 'var(--space-3) var(--space-5)',
-              textDecoration: 'none',
-              color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              backgroundColor: isActive ? 'var(--bg-surface-hover)' : 'transparent',
-              borderRight: isActive ? '3px solid var(--accent-primary)' : '3px solid transparent',
-              transition: 'all 0.2s',
-              fontWeight: isActive ? 600 : 400,
-            })}
+            end={item.path === '/'}
+            className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
           >
             <item.icon size={20} />
             {item.label}
@@ -76,24 +85,24 @@ export const Sidebar: React.FC = () => {
         {isAdmin && (
           <NavLink
             to="/users"
-            style={({ isActive }) => ({
-              display: 'flex',
-              alignItems: 'center',
-              gap: 'var(--space-3)',
-              padding: 'var(--space-3) var(--space-5)',
-              textDecoration: 'none',
-              color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              backgroundColor: isActive ? 'var(--bg-surface-hover)' : 'transparent',
-              borderRight: isActive ? '3px solid var(--accent-primary)' : '3px solid transparent',
-              transition: 'all 0.2s',
-              fontWeight: isActive ? 600 : 400,
-            })}
+            className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
           >
             <UserCog size={20} />
             Users
           </NavLink>
         )}
       </nav>
+      <div style={{
+        padding: 'var(--space-4) var(--space-5)',
+        borderTop: '1px solid var(--border-medium)'
+      }}>
+        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+          Terminal <span style={{ color: 'var(--text-secondary)', fontFamily: 'monospace' }}>SML-01</span>
+        </div>
+        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+          v1.0 · offline-first
+        </div>
+      </div>
     </aside>
   );
 };

@@ -38,3 +38,16 @@ public sealed class RelayCommand : ICommand
 
     public void RaiseCanExecuteChanged() => CanExecuteChanged?.Invoke(this, EventArgs.Empty);
 }
+
+public sealed class ParameterRelayCommand : ICommand
+{
+    private readonly Action<object?> _execute;
+
+    public ParameterRelayCommand(Action<object?> execute) => _execute = execute;
+
+    public event EventHandler? CanExecuteChanged;
+
+    public bool CanExecute(object? parameter) => true;
+
+    public void Execute(object? parameter) => _execute(parameter);
+}

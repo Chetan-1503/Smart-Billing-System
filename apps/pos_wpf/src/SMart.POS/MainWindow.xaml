@@ -3,6 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="S-Mart POS"
         Height="760" Width="1280"
+        MinHeight="640" MinWidth="1100"
+        Background="{DynamicResource BgBase}"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="Window_PreviewKeyDown">
     <Grid>
