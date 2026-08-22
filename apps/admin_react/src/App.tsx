@@ -12,6 +12,7 @@ import { PurchasesPage } from './pages/PurchasesPage';
 import { PartnersPage } from './pages/PartnersPage';
 import { UsersPage } from './pages/UsersPage';
 import { AuditPage } from './pages/AuditPage';
+import { InsightsPage } from './pages/InsightsPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode, requireAdmin?: boolean }> = ({ children, requireAdmin }) => {
   const { user, isLoading } = useAuth();
@@ -44,6 +45,7 @@ const AppRoutes = () => {
         <Route path="purchases" element={<PurchasesPage />} />
         <Route path="partners" element={<PartnersPage />} />
         <Route path="audit" element={<AuditPage />} />
+        <Route path="insights" element={<InsightsPage />} />
         
         <Route path="users" element={<ProtectedRoute requireAdmin><UsersPage /></ProtectedRoute>} />
       </Route>

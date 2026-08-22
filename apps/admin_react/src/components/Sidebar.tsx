@@ -1,14 +1,15 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { 
-  LayoutDashboard, 
-  ShoppingCart, 
-  Package, 
-  Boxes, 
-  Truck, 
-  Users, 
-  UserCog, 
-  Activity 
+import {
+  LayoutDashboard,
+  ShoppingCart,
+  Package,
+  Boxes,
+  Truck,
+  Users,
+  UserCog,
+  Activity,
+  TrendingUp
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { path: '/inventory', label: 'Inventory', icon: Boxes },
   { path: '/purchases', label: 'Purchases', icon: Truck },
   { path: '/partners', label: 'Partners', icon: Users },
+  { path: '/insights', label: 'Insights', icon: TrendingUp },
   { path: '/audit', label: 'Audit Logs', icon: Activity },
 ];
 
