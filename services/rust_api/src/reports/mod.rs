@@ -23,6 +23,7 @@ pub fn router() -> Router<Arc<AppState>> {
 pub struct DateRangeQuery {
     pub from: Option<String>,
     pub to: Option<String>,
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -70,10 +71,12 @@ pub async fn sales_report(
         WHERE ($1::date IS NULL OR sale_date >= $1::date)
           AND ($2::date IS NULL OR sale_date <= $2::date)
         ORDER BY sale_date DESC
+        LIMIT $3
         "#,
     )
     .bind(&params.from)
     .bind(&params.to)
+    .bind(params.limit.unwrap_or(i64::MAX))
     .fetch_all(pool)
     .await?;
 
@@ -130,10 +133,12 @@ pub async fn profit_report(
             (gross_revenue - total_discounts + total_tax) - cost_of_goods AS gross_profit
         FROM grouped
         ORDER BY period DESC
+        LIMIT $3
         "#,
     )
     .bind(&params.from)
     .bind(&params.to)
+    .bind(params.limit.unwrap_or(i64::MAX))
     .fetch_all(pool)
     .await?;
 

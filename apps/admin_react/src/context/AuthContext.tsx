@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { apiClient } from '../api/client';
 import type { LoginRequest, TokenResponse } from '../api/types';
 
@@ -28,7 +29,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         try {
           const response = await apiClient.get<User>('/auth/me') as any;
           if (response.user_id) {
-            setUser(response);
+            setUser({
+              user_id: response.user_id,
+              role: (response.role ?? '').toUpperCase(),
+            });
           }
         } catch (error) {
           console.error("Auth check failed", error);
@@ -50,7 +54,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         localStorage.setItem('refresh_token', response.refresh_token);
         setUser({
           user_id: response.username,
-          role: response.role,
+          role: (response.role ?? '').toUpperCase(),
         });
       }
     } catch (error) {

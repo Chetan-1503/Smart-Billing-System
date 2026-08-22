@@ -5,15 +5,13 @@ import { Layout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
 
 import { DashboardPage } from './pages/DashboardPage';
-
-// Placeholder pages for now
-const SalesPage = () => <div>Sales Page</div>;
-const ProductsPage = () => <div>Products Page</div>;
-const InventoryPage = () => <div>Inventory Page</div>;
-const PurchasesPage = () => <div>Purchases Page</div>;
-const PartnersPage = () => <div>Partners Page</div>;
-const UsersPage = () => <div>Users Page</div>;
-const AuditPage = () => <div>Audit Logs Page</div>;
+import { SalesPage } from './pages/SalesPage';
+import { ProductsPage } from './pages/ProductsPage';
+import { InventoryPage } from './pages/InventoryPage';
+import { PurchasesPage } from './pages/PurchasesPage';
+import { PartnersPage } from './pages/PartnersPage';
+import { UsersPage } from './pages/UsersPage';
+import { AuditPage } from './pages/AuditPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode, requireAdmin?: boolean }> = ({ children, requireAdmin }) => {
   const { user, isLoading } = useAuth();
