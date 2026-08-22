@@ -8,6 +8,8 @@ pub struct AppConfig {
     pub server_port: u16,
     pub redis_url: String,
     pub store_name: String,
+    /// Comma-separated allowed CORS origins. Use "*" to allow any origin (dev only).
+    pub cors_origins: Vec<String>,
 }
 
 impl AppConfig {
@@ -33,6 +35,15 @@ impl AppConfig {
                 .unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string()),
             store_name: std::env::var("STORE_NAME")
                 .unwrap_or_else(|_| "S-Mart".to_string()),
+            cors_origins: std::env::var("CORS_ORIGINS")
+                .unwrap_or_else(|_| {
+                    "http://localhost:4173,http://127.0.0.1:4173,http://localhost:5173,http://127.0.0.1:5173"
+                        .to_string()
+                })
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
         }
     }
 }

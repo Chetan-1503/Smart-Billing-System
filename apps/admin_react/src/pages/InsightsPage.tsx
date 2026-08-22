@@ -8,6 +8,9 @@ const ANALYTICS_BASE =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ANALYTICS_URL ||
   'http://127.0.0.1:8100';
 
+const ANALYTICS_KEY =
+  (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ANALYTICS_KEY;
+
 interface TrendPoint {
   date: string;
   bills: number;
@@ -52,7 +55,9 @@ const useAnalytics = <T,>(path: string) => {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${ANALYTICS_BASE}${path}`)
+    fetch(`${ANALYTICS_BASE}${path}`, {
+      headers: ANALYTICS_KEY ? { 'X-API-Key': ANALYTICS_KEY } : {},
+    })
       .then(async (res) => {
         if (!res.ok) throw new Error(`Analytics service returned ${res.status}`);
         return res.json();

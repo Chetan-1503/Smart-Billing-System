@@ -18,11 +18,19 @@ use crate::middleware::auth_guard::AuthUser;
 use models::{Claims, LoginRequest, RefreshRequest, TokenResponse};
 
 pub fn router() -> Router<Arc<AppState>> {
-    Router::new()
+    use axum::middleware;
+
+    let sensitive = Router::new()
         .route("/auth/login", post(login))
         .route("/auth/refresh", post(refresh))
+        .route_layer(middleware::from_fn(
+            crate::middleware::rate_limit::rate_limit_auth,
+        ));
+
+    Router::new()
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .merge(sensitive)
 }
 
 pub fn hash_password(password: &str) -> Result<String, AppError> {

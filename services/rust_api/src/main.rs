@@ -19,7 +19,7 @@ mod users;
 
 use axum::{routing::get, Json, Router};
 use std::{net::SocketAddr, sync::Arc};
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
 use config::{AppConfig, AppState};
 use database::pool::create_pool;
@@ -31,18 +31,35 @@ async fn main() {
         .init();
 
     let config = AppConfig::from_env();
+
+    if config.jwt_secret == "dev-secret-key-change-in-production" {
+        tracing::warn!("JWT_SECRET is using the default development value — set a strong JWT_SECRET before deploying!");
+    }
+
     let server_port = config.server_port;
     let pool = create_pool(&config.database_url).await;
 
     let (events, _) =
         tokio::sync::broadcast::channel::<String>(realtime::EVENT_CHANNEL_CAPACITY);
 
-    let state = Arc::new(AppState { config, pool, events });
+    let state = Arc::new(AppState { config: config.clone(), pool, events });
 
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+    let cors = if config.cors_origins.iter().any(|o| o == "*") {
+        CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any)
+    } else {
+        let origins: Vec<_> = config
+            .cors_origins
+            .iter()
+            .filter_map(|o| o.parse().ok())
+            .collect();
+        CorsLayer::new()
+            .allow_origin(AllowOrigin::list(origins))
+            .allow_methods(Any)
+            .allow_headers(Any)
+    };
 
     let app = Router::new()
         .route("/health", get(health))
@@ -60,6 +77,9 @@ async fn main() {
         .merge(sync::router())
         .merge(realtime::router())
         .merge(audit::router())
+        .layer(axum::middleware::from_fn(
+            crate::middleware::rate_limit::security_headers,
+        ))
         .layer(cors)
         .with_state(state);
 
@@ -70,7 +90,7 @@ async fn main() {
         .await
         .expect("Failed to bind TcpListener for Rust API");
 
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .await
         .expect("Rust API Axum server failed to run");
 }

@@ -5,8 +5,9 @@ from datetime import date, timedelta
 
 import psycopg
 import uvicorn
-from fastapi import FastAPI, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRouter
 
 from forecasting import days_of_supply, forecast_product, reorder_recommendation
 
@@ -14,6 +15,7 @@ DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     "postgres://smart_billing:smart_billing@127.0.0.1:5432/smart_billing",
 )
+ANALYTICS_API_KEY = os.environ.get("ANALYTICS_API_KEY")
 
 app = FastAPI(title="S-Mart Analytics", version="0.1.0")
 
@@ -28,6 +30,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def require_api_key(x_api_key: str | None = Header(default=None)) -> None:
+    if ANALYTICS_API_KEY and x_api_key != ANALYTICS_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+
+
+analytics_router = APIRouter(prefix="/analytics", dependencies=[Depends(require_api_key)])
 
 
 def query_all(sql: str, params: tuple = ()) -> list[dict]:
@@ -88,7 +98,7 @@ def health():
     return {"service": "analytics", "status": "ok", "db": db}
 
 
-@app.get("/analytics/trends")
+@analytics_router.get("trends")
 def trends(days: int = Query(30, ge=7, le=365)):
     start = date.today() - timedelta(days=days - 1)
     rows = query_all(
@@ -116,7 +126,7 @@ def trends(days: int = Query(30, ge=7, le=365)):
     return {"window_days": days, "trends": filled}
 
 
-@app.get("/analytics/demand-forecast")
+@analytics_router.get("demand-forecast")
 def demand_forecast(
     horizon_days: int = Query(7, ge=1, le=30),
     history_days: int = Query(56, ge=14, le=180),
@@ -145,7 +155,7 @@ def demand_forecast(
     return {"horizon_days": horizon_days, "history_days": history_days, "forecasts": out[:limit]}
 
 
-@app.get("/analytics/reorder-suggestions")
+@analytics_router.get("reorder-suggestions")
 def reorder_suggestions(lead_time_days: int = Query(7, ge=1, le=30)):
     products, series, _ = load_daily_demand(max(28, lead_time_days * 2))
     suggestions = []
@@ -187,7 +197,7 @@ def reorder_suggestions(lead_time_days: int = Query(7, ge=1, le=30)):
     }
 
 
-@app.get("/analytics/slow-movers")
+@analytics_router.get("slow-movers")
 def slow_movers(
     window_days: int = Query(30, ge=7, le=180),
     min_days_cover: float = Query(45, ge=1),
@@ -219,5 +229,9 @@ def slow_movers(
     return {"window_days": window_days, "min_days_cover": min_days_cover, "slow_movers": result}
 
 
+app.include_router(analytics_router)
+
 if __name__ == "__main__":
+    if ANALYTICS_API_KEY:
+        print("API key enforcement ENABLED on /analytics endpoints")
     uvicorn.run(app, host="127.0.0.1", port=8100)
