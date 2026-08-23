@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/auth_scope.dart';
+import '../warehouse/warehouse_shell.dart';
 import 'dashboard_screen.dart';
 import 'inventory_screen.dart';
 import 'products_screen.dart';
@@ -16,7 +17,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
-  static const _titles = ['Dashboard', 'Products', 'Inventory', 'Purchases'];
+  static const _titles = ['Dashboard', 'Products', 'Inventory', 'Purchases', 'Warehouse'];
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +39,7 @@ class _HomeShellState extends State<HomeShell> {
           ProductsScreen(),
           InventoryScreen(),
           PurchasesScreen(),
+          WarehouseShell(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -48,6 +50,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.shopping_bag_outlined), selectedIcon: Icon(Icons.shopping_bag), label: 'Products'),
           NavigationDestination(icon: Icon(Icons.warehouse_outlined), selectedIcon: Icon(Icons.warehouse), label: 'Inventory'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Purchases'),
+          NavigationDestination(icon: Icon(Icons.qr_code_scanner_outlined), selectedIcon: Icon(Icons.qr_code_scanner), label: 'Warehouse'),
         ],
       ),
     );

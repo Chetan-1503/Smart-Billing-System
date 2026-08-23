@@ -8,12 +8,8 @@ export const LoginPage: React.FC = () => {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const { mode, toggleMode } = useTheme();
-<<<<<<< HEAD
-  
-=======
   const formRef = useRef<HTMLFormElement>(null);
 
->>>>>>> version-2
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
