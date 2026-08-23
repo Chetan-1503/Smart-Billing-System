@@ -175,12 +175,25 @@
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     CornerRadius="8">
-                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                              VerticalAlignment="Center" />
+                                <Grid>
+                                    <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock x:Name="hint"
+                                                Text="{TemplateBinding Tag}"
+                                                Margin="{TemplateBinding Padding}"
+                                                FontSize="{TemplateBinding FontSize}"
+                                                Foreground="{DynamicResource TextMuted}"
+                                                VerticalAlignment="Center"
+                                                Visibility="Collapsed"
+                                                IsHitTestVisible="False" />
+                                </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                     <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource AccentPrimary}" />
+                                </Trigger>
+                                <Trigger Property="Text" Value="">
+                                    <Setter TargetName="hint" Property="Visibility" Value="Visible" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>

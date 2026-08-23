@@ -28,6 +28,7 @@ public sealed class AuthService
     public void Logout()
     {
         _api.AccessToken = null;
+        _api.RefreshToken = null;
         Username = null;
         Role = null;
     }

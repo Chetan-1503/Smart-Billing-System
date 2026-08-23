@@ -1,34 +1,38 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
 
 :root {
-  /* Core Colors */
-  --bg-base: #0f1117;
-  --bg-surface: #161b26;
-  --bg-surface-hover: #1e2433;
-  --bg-panel: rgba(22, 27, 38, 0.7);
+  /* Core Colors — S MART light professional */
+  --bg-base: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-surface-hover: #f1f5f9;
+  --bg-panel: rgba(255, 255, 255, 0.9);
 
-  /* Brand / Accent */
-  --accent-primary: #00d4aa;
-  --accent-secondary: #00b4d8;
+  /* Brand / Accent — Emerald 600 (runtime-overridable) */
+  --accent-primary: #16a34a;
+  --accent-secondary: #15803d;
   --accent-gradient: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
-  --accent-glow: rgba(0, 212, 170, 0.15);
+  --accent-glow: rgba(22, 163, 74, 0.15);
+
+  /* Secondary actions — Blue 600 (POS / delivery badges) */
+  --blue-primary: #2563eb;
 
   /* Status Colors */
-  --status-success: #10b981;
-  --status-warning: #f59e0b;
-  --status-error: #ef4444;
-  --status-info: #3b82f6;
+  --status-success: #16a34a;
+  --status-warning: #d97706;
+  --status-error: #dc2626;
+  --status-info: #2563eb;
+  --khata: #d97706;
 
   /* Text Colors */
-  --text-primary: #f8fafc;
-  --text-secondary: #94a3b8;
-  --text-muted: #64748b;
-  --text-inverse: #0f1117;
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --text-muted: #94a3b8;
+  --text-inverse: #ffffff;
 
   /* Borders & Dividers */
-  --border-light: rgba(255, 255, 255, 0.05);
-  --border-medium: rgba(255, 255, 255, 0.1);
-  --border-focus: rgba(0, 212, 170, 0.5);
+  --border-light: #e2e8f0;
+  --border-medium: #cbd5e1;
+  --border-focus: rgba(22, 163, 74, 0.5);
 
   /* Spacing */
   --space-1: 0.25rem;
@@ -55,27 +59,32 @@
 
 /* Light mode overrides — accent vars are injected at runtime by ThemeContext */
 :root[data-theme='light'] {
-  --bg-base: #f2f5fa;
-  --bg-surface: #ffffff;
-  --bg-surface-hover: #e8edf4;
-  --bg-panel: rgba(255, 255, 255, 0.82);
-
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-muted: #8a99ad;
-
-  --border-light: rgba(15, 23, 42, 0.07);
-  --border-medium: rgba(15, 23, 42, 0.14);
-
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.08);
-  --shadow-md: 0 4px 6px -1px rgba(15, 23, 42, 0.10), 0 2px 4px -1px rgba(15, 23, 42, 0.06);
-  --shadow-lg: 0 10px 15px -3px rgba(15, 23, 42, 0.14), 0 4px 6px -2px rgba(15, 23, 42, 0.08);
-
   color-scheme: light;
 }
 
 :root[data-theme='dark'] {
+  --bg-base: #0f172a;
+  --bg-surface: #1e293b;
+  --bg-surface-hover: #273449;
+  --bg-panel: rgba(30, 41, 59, 0.9);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  --border-light: rgba(255, 255, 255, 0.07);
+  --border-medium: rgba(255, 255, 255, 0.14);
+
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.35);
+  --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.45), 0 2px 4px -1px rgba(0,0,0,0.25);
+  --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.55), 0 4px 6px -2px rgba(0,0,0,0.3);
+
   color-scheme: dark;
+}
+
+/* Tabular numbers for currency / quantities / totals */
+.tnum {
+  font-variant-numeric: tabular-nums;
 }
 
 * {
@@ -356,7 +365,33 @@ body {
   color: var(--accent-primary);
   background: var(--bg-surface-hover);
   border-right-color: var(--accent-primary);
-  font-weight: 600;
+}
+
+.nav-group-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-3) var(--space-5) var(--space-2);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  transition: color 0.2s;
+}
+
+.nav-group-toggle:hover {
+  color: var(--text-primary);
+}
+
+.nav-sub {
+  padding-left: calc(var(--space-5) + 14px);
+  font-size: 0.86rem;
 }
 
 /* Theme picker */
@@ -430,4 +465,15 @@ body {
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+
+/* ---- Top nav responsive tiers: collapse low-priority links instead of overlapping ---- */
+@media (max-width: 1540px) {
+  .nv-t1 { display: none !important; }
+}
+@media (max-width: 1360px) {
+  .nv-t2 { display: none !important; }
+}
+@media (max-width: 1160px) {
+  .nv-t3 { display: none !important; }
 }

@@ -45,7 +45,11 @@ public sealed class ParameterRelayCommand : ICommand
 
     public ParameterRelayCommand(Action<object?> execute) => _execute = execute;
 
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => System.Windows.Input.CommandManager.RequerySuggested += value;
+        remove => System.Windows.Input.CommandManager.RequerySuggested -= value;
+    }
 
     public bool CanExecute(object? parameter) => true;
 

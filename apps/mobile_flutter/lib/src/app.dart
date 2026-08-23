@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'features/home_screen.dart';
+import 'services/mobile_auth.dart';
 import 'state/warehouse_controller.dart';
 
 class SmartBillingMobileApp extends StatefulWidget {
@@ -81,7 +82,12 @@ class _SmartBillingMobileAppState extends State<SmartBillingMobileApp> {
 
     if (!_syncStarted) {
       _syncStarted = true;
-      controller.startSyncLoop(Uri.parse('http://127.0.0.1:8000/sync/events'));
+      // Authenticate against the API before pushing events (JWT required).
+      MobileAuth.login();
+      // /sync/push is the offline-events ingest endpoint.
+      controller.startSyncLoop(
+        Uri.parse('${MobileAuth.apiBase}/sync/push'),
+      );
     }
 
     return HomeScreen(controller: controller);

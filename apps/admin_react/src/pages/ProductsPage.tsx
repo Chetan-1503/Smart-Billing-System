@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
-import type { Product, CreateProductRequest, UpdateProductRequest } from '../api/types';
+import type { Product, CreateProductRequest, UpdateProductRequest, ProductHistory } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader, formatMoney } from '../components/ui';
-import { Plus, Pencil } from 'lucide-react';
+import { Plus, Pencil, History, Download } from 'lucide-react';
+import { downloadCsv } from '../utils/csv';
 
 interface ProductFormState {
   sku: string;
@@ -36,6 +37,25 @@ export const ProductsPage: React.FC = () => {
   const [editing, setEditing] = useState<Product | null>(null);
   const [form, setForm] = useState<ProductFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [historyFor, setHistoryFor] = useState<Product | null>(null);
+  const [history, setHistory] = useState<ProductHistory | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const openHistory = async (p: Product) => {
+    setHistoryFor(p);
+    setHistory(null);
+    setHistoryError('');
+    setHistoryLoading(true);
+    try {
+      const res = await apiClient.get<ProductHistory>(`/products/${p.id}/history`);
+      setHistory(res.data ?? null);
+    } catch (e) {
+      setHistoryError(e instanceof Error ? e.message : 'Failed to load history');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   const openCreate = () => {
     setForm(EMPTY_FORM);
@@ -103,9 +123,28 @@ export const ProductsPage: React.FC = () => {
         title="Products"
         subtitle={`${products?.length ?? 0} products in catalog`}
         actions={
-          <button className="btn btn-primary" onClick={openCreate}>
-            <Plus size={16} /> New Product
-          </button>
+          <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
+            <button
+              className="btn btn-secondary"
+              onClick={() => downloadCsv('s-mart-products', products ?? [], [
+                { header: 'SKU', value: (p) => p.sku },
+                { header: 'Name', value: (p) => p.name },
+                { header: 'Barcode', value: (p) => p.barcode ?? '' },
+                { header: 'MRP', value: (p) => p.mrp },
+                { header: 'Cost Price', value: (p) => p.cost_price },
+                { header: 'Selling Price', value: (p) => p.selling_price },
+                { header: 'GST %', value: (p) => p.gst_rate },
+                { header: 'Stock', value: (p) => p.stock_quantity },
+                { header: 'Status', value: (p) => (p.is_active ? 'ACTIVE' : 'INACTIVE') },
+              ])}
+            >
+              <Download size={15} style={{ marginRight: 6 }} />
+              Export CSV
+            </button>
+            <button className="btn btn-primary" onClick={openCreate}>
+              <Plus size={16} /> New Product
+            </button>
+          </div>
         }
       />
 
@@ -147,9 +186,19 @@ export const ProductsPage: React.FC = () => {
                       <Badge label={p.is_active ? 'ACTIVE' : 'INACTIVE'} />
                     </td>
                     <td>
-                      <button className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => openEdit(p)}>
-                        <Pencil size={14} />
-                      </button>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '4px 10px' }}
+                          title="History"
+                          onClick={() => openHistory(p)}
+                        >
+                          <History size={14} />
+                        </button>
+                        <button className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => openEdit(p)}>
+                          <Pencil size={14} />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -209,6 +258,92 @@ export const ProductsPage: React.FC = () => {
               {saving ? 'Saving…' : editing ? 'Save Changes' : 'Create Product'}
             </button>
           </form>
+        </Modal>
+      )}
+      {historyFor && (
+        <Modal
+          title={`History — ${historyFor.name} (${historyFor.sku})`}
+          onClose={() => setHistoryFor(null)}
+          width={960}
+        >
+          {historyLoading && <div style={{ padding: 'var(--space-5)', textAlign: 'center', color: 'var(--text-muted)' }}>Loading history…</div>}
+          {historyError && <ErrorBanner message={historyError} />}
+          {history && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+              <section>
+                <h4 style={{ margin: '0 0 var(--space-3)', fontWeight: 600 }}>Stock movements ({history.ledger.length})</h4>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>When</th>
+                        <th>Type</th>
+                        <th>Reference</th>
+                        <th style={{ textAlign: 'right' }}>Change</th>
+                        <th style={{ textAlign: 'right' }}>Before → After</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.ledger.map((l) => (
+                        <tr key={l.id}>
+                          <td style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{new Date(l.created_at).toLocaleString()}</td>
+                          <td><span className="badge badge-info">{l.transaction_type}</span></td>
+                          <td style={{ color: 'var(--text-secondary)' }}>
+                            {l.reference_type ?? '—'}
+                            {l.reference_id ? ` · ${l.reference_id.slice(0, 8)}…` : ''}
+                          </td>
+                          <td style={{
+                            textAlign: 'right',
+                            fontWeight: 600,
+                            color: l.quantity_change > 0 ? 'var(--success)' : l.quantity_change < 0 ? 'var(--danger)' : undefined,
+                          }}>
+                            {l.quantity_change > 0 ? '+' : ''}{l.quantity_change}
+                          </td>
+                          <td style={{ textAlign: 'right', color: 'var(--text-secondary)' }}>{l.quantity_before} → {l.quantity_after}</td>
+                        </tr>
+                      ))}
+                      {history.ledger.length === 0 && (
+                        <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-4)' }}>No stock movements recorded</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section>
+                <h4 style={{ margin: '0 0 var(--space-3)', fontWeight: 600 }}>Sales timeline ({history.sales.length})</h4>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>When</th>
+                        <th style={{ textAlign: 'right' }}>Qty</th>
+                        <th style={{ textAlign: 'right' }}>Unit price</th>
+                        <th style={{ textAlign: 'right' }}>Line total</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.sales.map((s, i) => (
+                        <tr key={`${s.sale_id}-${i}`}>
+                          <td style={{ whiteSpace: 'nowrap', color: 'var(--text-secondary)' }}>{new Date(s.created_at).toLocaleString()}</td>
+                          <td style={{ textAlign: 'right' }}>{s.quantity}</td>
+                          <td style={{ textAlign: 'right' }}>{formatMoney(s.unit_price)}</td>
+                          <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatMoney(s.line_total)}</td>
+                          <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                            {s.sale_id.slice(0, 8)}…
+                          </td>
+                        </tr>
+                      ))}
+                      {history.sales.length === 0 && (
+                        <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-4)' }}>Not sold yet</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          )}
         </Modal>
       )}
     </div>

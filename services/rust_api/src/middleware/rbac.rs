@@ -12,6 +12,7 @@ use sqlx::Row;
 use tokio::sync::RwLock;
 
 use crate::auth::models::Claims;
+use crate::common::errors::AppError;
 use crate::config::AppState;
 
 /// Routes that never require a token.
@@ -50,8 +51,13 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
         (_, p) if p.starts_with("/customers") => Some("CUSTOMER_MANAGE"),
         (_, p) if p.starts_with("/returns") => Some("RETURN_CREATE"),
 
+        (_, p) if p.starts_with("/expenses") => Some("EXPENSE_MANAGE"),
+
         (_, p) if p.starts_with("/reports/profit") => Some("REPORT_PROFIT"),
         (_, p) if p.starts_with("/reports") => Some("REPORT_VIEW"),
+        (_, p) if p.starts_with("/analytics") => Some("REPORT_VIEW"),
+
+        (_, p) if p.starts_with("/admin") => Some("BACKUP_RESTORE"),
 
         (_, p) if p.starts_with("/sync") => Some("SYNC_DEVICE"),
 
@@ -64,6 +70,79 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
 
 fn bypass_roles(role: &str) -> bool {
     role == "OWNER" || role == "ADMIN"
+}
+
+// ── Current-role cache (per user id), TTL 60 s ──────────────────────────────
+// The JWT's role claim goes stale the moment a user is demoted — trusting it
+// would let demoted admins keep owner-level bypass until the token expires.
+// Authorization therefore always resolves the role from the database.
+
+struct CachedRole {
+    role: Option<String>,
+    cached_at: std::time::Instant,
+}
+
+type RoleCache = Arc<RwLock<HashMap<String, CachedRole>>>;
+
+static ROLE_CACHE: std::sync::OnceLock<RoleCache> = std::sync::OnceLock::new();
+
+fn role_cache() -> &'static RoleCache {
+    ROLE_CACHE.get_or_init(|| Arc::new(RwLock::new(HashMap::new())))
+}
+
+/// Resolve the user's *current* role name from the database (cached briefly).
+/// `None` means the user no longer exists — callers must deny.
+async fn current_db_role(
+    state: &AppState,
+    user_id: &str,
+) -> Result<Option<String>, Response> {
+    {
+        let read = role_cache().read().await;
+        if let Some(hit) = read.get(user_id) {
+            if hit.cached_at.elapsed() < CACHE_TTL {
+                return Ok(hit.role.clone());
+            }
+        }
+    }
+
+    let pool = state.pool.as_ref().ok_or_else(|| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": {"type": "service_unavailable", "message": "Database unavailable"}})),
+        )
+            .into_response()
+    })?;
+
+    let row: Option<Option<String>> = sqlx::query_scalar(
+        r#"
+        SELECT CASE
+            WHEN r.id IS NOT NULL THEN upper(r.name)
+            ELSE upper(u.role)
+        END
+        FROM users u
+        LEFT JOIN roles r ON r.id = u.role_id
+        WHERE u.id = $1::uuid
+        "#,
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|err| {
+        tracing::error!("RBAC role lookup failed: {err:?}");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": {"type": "internal_error", "message": "Authorization lookup failed"}})),
+        )
+            .into_response()
+    })?;
+
+    let role = row.flatten();
+    let mut write = role_cache().write().await;
+    write.insert(
+        user_id.to_string(),
+        CachedRole { role: role.clone(), cached_at: std::time::Instant::now() },
+    );
+    Ok(role)
 }
 
 // ── Permission cache (per user id), TTL 60 s ────────────────────────────────
@@ -85,9 +164,20 @@ fn cache() -> &'static PermissionCache {
 async fn effective_permissions(
     state: &AppState,
     user_id: &str,
-    role_name: &str,
 ) -> Result<HashSet<String>, Response> {
-    if bypass_roles(role_name) {
+    // Bypass is decided by the CURRENT database role — never the JWT claim.
+    let role_name = match current_db_role(state, user_id).await? {
+        Some(role) => role,
+        None => {
+            return Err((
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": {"type": "unauthorized", "message": "User no longer exists"}})),
+            )
+                .into_response())
+        }
+    };
+
+    if bypass_roles(&role_name) {
         return Ok(HashSet::new()); // empty = unrestricted
     }
 
@@ -227,7 +317,7 @@ pub async fn rbac_guard(
 
     // 2. Authorize — check the route's permission against the user's set.
     if let Some(permission) = required_permission(&method, &path) {
-        let granted = match effective_permissions(&state, &claims.sub, &claims.role).await {
+        let granted = match effective_permissions(&state, &claims.sub).await {
             Ok(set) => set.is_empty() /* bypass role */ || set.contains(permission),
             Err(resp) => return resp,
         };
@@ -237,18 +327,15 @@ pub async fn rbac_guard(
                 "DENIED user={} role={} {} {} (missing {permission})",
                 claims.sub, claims.role, method, path
             );
-            return (
-                StatusCode::FORBIDDEN,
-                Json(json!({"error": {"type": "forbidden", "message": format!("Missing permission: {permission}")}})),
-            )
-                .into_response();
+            return AppError::Forbidden(format!("Missing permission: {permission}")).into_response();
         }
     }
 
     next.run(req).await
 }
 
-/// Invalidate the cached permission set for one user (call after RBAC changes).
+/// Invalidate the cached permission set + role for one user (call after RBAC changes).
 pub async fn invalidate_user(user_id: &str) {
     cache().write().await.remove(user_id);
+    role_cache().write().await.remove(user_id);
 }

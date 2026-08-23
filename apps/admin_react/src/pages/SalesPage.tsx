@@ -3,6 +3,8 @@ import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Payment, Sale, SaleResponse } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader, formatDateTime, formatMoney } from '../components/ui';
+import { Download } from 'lucide-react';
+import { downloadCsv } from '../utils/csv';
 
 export const SalesPage: React.FC = () => {
   const { data: sales, isLoading, error } = useApi<Sale[]>('/sales');
@@ -32,7 +34,27 @@ export const SalesPage: React.FC = () => {
 
   return (
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
-      <PageHeader title="Sales" subtitle={`${sales?.length ?? 0} bills recorded`} />
+      <PageHeader
+        title="Sales"
+        subtitle={`${sales?.length ?? 0} bills recorded`}
+        actions={
+          <button
+            className="btn btn-secondary"
+            onClick={() => downloadCsv('s-mart-sales', sales ?? [], [
+              { header: 'Bill No', value: (s) => s.bill_no },
+              { header: 'Date', value: (s) => s.created_at },
+              { header: 'Customer', value: (s) => s.customer_name ?? '' },
+              { header: 'Subtotal', value: (s) => s.subtotal },
+              { header: 'Discount', value: (s) => s.discount_amount },
+              { header: 'Tax', value: (s) => s.tax_amount },
+              { header: 'Grand Total', value: (s) => s.grand_total },
+            ])}
+          >
+            <Download size={15} style={{ marginRight: 6 }} />
+            Export CSV
+          </button>
+        }
+      />
 
       {banner && <ErrorBanner message={banner} onDismiss={() => setBanner('')} />}
       {error && <ErrorBanner message={error.message} />}

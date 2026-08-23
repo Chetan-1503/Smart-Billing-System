@@ -9,10 +9,14 @@ import { SalesPage } from './pages/SalesPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { InventoryPage } from './pages/InventoryPage';
 import { PurchasesPage } from './pages/PurchasesPage';
+import { ExpensesPage } from './pages/ExpensesPage';
 import { PartnersPage } from './pages/PartnersPage';
 import { UsersPage } from './pages/UsersPage';
 import { AuditPage } from './pages/AuditPage';
 import { InsightsPage } from './pages/InsightsPage';
+import { PLPage } from './pages/PLPage';
+import { BackupsPage } from './pages/BackupsPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode, requireAdmin?: boolean }> = ({ children, requireAdmin }) => {
   const { user, isLoading } = useAuth();
@@ -43,11 +47,15 @@ const AppRoutes = () => {
         <Route path="products" element={<ProductsPage />} />
         <Route path="inventory" element={<InventoryPage />} />
         <Route path="purchases" element={<PurchasesPage />} />
+        <Route path="expenses" element={<ExpensesPage />} />
         <Route path="partners" element={<PartnersPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="insights" element={<InsightsPage />} />
+        <Route path="pl" element={<PLPage />} />
         
         <Route path="users" element={<ProtectedRoute requireAdmin><UsersPage /></ProtectedRoute>} />
+        <Route path="backups" element={<ProtectedRoute requireAdmin><BackupsPage /></ProtectedRoute>} />
+        <Route path="settings" element={<SettingsPage />} />
       </Route>
       
       <Route path="*" element={<Navigate to="/" replace />} />

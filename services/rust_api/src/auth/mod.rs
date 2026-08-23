@@ -156,9 +156,20 @@ pub async fn logout() -> Json<serde_json::Value> {
     Json(json!({ "success": true, "message": "Logged out. Client should discard tokens." }))
 }
 
-pub async fn me(auth: AuthUser) -> Json<serde_json::Value> {
-    Json(json!({
+pub async fn me(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT username FROM users WHERE id::text = $1")
+            .bind(&auth.claims.sub)
+            .fetch_optional(pool)
+            .await?;
+    let username = row.map(|r| r.0).unwrap_or_else(|| "user".to_string());
+    Ok(Json(json!({
         "user_id": auth.claims.sub,
+        "username": username,
         "role": auth.claims.role,
-    }))
+    })))
 }

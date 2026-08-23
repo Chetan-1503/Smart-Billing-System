@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { Moon, Sun } from 'lucide-react';
@@ -8,7 +8,8 @@ export const LoginPage: React.FC = () => {
   const { user, login } = useAuth();
   const navigate = useNavigate();
   const { mode, toggleMode } = useTheme();
-  
+  const formRef = useRef<HTMLFormElement>(null);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -17,6 +18,15 @@ export const LoginPage: React.FC = () => {
   if (user) {
     return <Navigate to="/" replace />;
   }
+
+  // Enter must sign in from either field — don't rely on implicit form submission.
+  const onEnterKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      formRef.current?.requestSubmit();
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,7 +93,7 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit}>
+        <form ref={formRef} onSubmit={handleSubmit}>
           <div className="input-group">
             <label className="input-label" htmlFor="username">Username</label>
             <input
@@ -92,6 +102,9 @@ export const LoginPage: React.FC = () => {
               className="input-field"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={onEnterKey}
+              autoComplete="username"
+              autoFocus
               required
             />
           </div>
@@ -104,6 +117,8 @@ export const LoginPage: React.FC = () => {
               className="input-field"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={onEnterKey}
+              autoComplete="current-password"
               required
             />
           </div>

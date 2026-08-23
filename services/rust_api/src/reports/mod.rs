@@ -56,6 +56,8 @@ pub struct ProfitReportRow {
     pub net_revenue: f64,
     pub cost_of_goods: f64,
     pub gross_profit: f64,
+    pub operating_expenses: f64,
+    pub net_profit: f64,
 }
 
 pub async fn sales_report(
@@ -122,17 +124,30 @@ pub async fn profit_report(
             WHERE ($1::date IS NULL OR s.created_at >= $1::date)
               AND ($2::date IS NULL OR s.created_at <= ($2::date + INTERVAL '1 day'))
             GROUP BY TO_CHAR(s.created_at, 'YYYY-MM')
+        ),
+        expenses_by_month AS (
+            SELECT
+                TO_CHAR(expense_date, 'YYYY-MM') AS period,
+                SUM(amount) AS operating_expenses
+            FROM expenses
+            WHERE ($1::date IS NULL OR expense_date >= $1::date)
+              AND ($2::date IS NULL OR expense_date <= $2::date)
+            GROUP BY TO_CHAR(expense_date, 'YYYY-MM')
         )
         SELECT
-            period,
-            gross_revenue,
-            total_discounts,
-            total_tax,
-            gross_revenue - total_discounts + total_tax AS net_revenue,
-            cost_of_goods,
-            (gross_revenue - total_discounts + total_tax) - cost_of_goods AS gross_profit
-        FROM grouped
-        ORDER BY period DESC
+            g.period,
+            g.gross_revenue,
+            g.total_discounts,
+            g.total_tax,
+            g.gross_revenue - g.total_discounts + g.total_tax AS net_revenue,
+            g.cost_of_goods,
+            (g.gross_revenue - g.total_discounts + g.total_tax) - g.cost_of_goods AS gross_profit,
+            COALESCE(e.operating_expenses, 0) AS operating_expenses,
+            (g.gross_revenue - g.total_discounts + g.total_tax) - g.cost_of_goods
+                - COALESCE(e.operating_expenses, 0) AS net_profit
+        FROM grouped g
+        LEFT JOIN expenses_by_month e ON e.period = g.period
+        ORDER BY g.period DESC
         LIMIT $3
         "#,
     )

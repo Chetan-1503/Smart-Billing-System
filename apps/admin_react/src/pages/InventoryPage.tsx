@@ -4,6 +4,9 @@ import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { InventoryStock } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader } from '../components/ui';
+import { Download } from 'lucide-react';
+import { downloadCsv } from '../utils/csv';
+import { StockCounts } from '../components/StockCounts';
 
 interface AdjustTarget {
   product: InventoryStock;
@@ -12,6 +15,7 @@ interface AdjustTarget {
 export const InventoryPage: React.FC = () => {
   const { data: stock, isLoading, error, refetch } = useApi<InventoryStock[]>('/inventory');
   const { user } = useAuth();
+  const [tab, setTab] = useState<'levels' | 'counts'>('levels');
   const [banner, setBanner] = useState('');
   const [target, setTarget] = useState<AdjustTarget | null>(null);
   const [qty, setQty] = useState('');
@@ -58,8 +62,41 @@ export const InventoryPage: React.FC = () => {
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader title="Inventory" subtitle="Live stock levels across the catalog" />
 
-      {banner && <ErrorBanner message={banner} onDismiss={() => setBanner('')} />}
-      {error && <ErrorBanner message={error.message} />}
+      <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+          {([['levels', 'Stock Levels'], ['counts', 'Stock Counts']] as const).map(([key, label]) => (
+            <button
+              key={key}
+              className={`btn ${tab === key ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab === 'levels' && (
+          <button
+            className="btn btn-secondary"
+            onClick={() => downloadCsv('s-mart-inventory', stock ?? [], [
+              { header: 'SKU', value: (r) => r.sku },
+              { header: 'Product', value: (r) => r.name },
+              { header: 'Stock', value: (r) => r.stock_quantity },
+              { header: 'Min Level', value: (r) => r.min_stock_level },
+              { header: 'Status', value: (r) => r.stock_status },
+            ])}
+          >
+            <Download size={15} style={{ marginRight: 6 }} />
+            Export CSV
+          </button>
+        )}
+      </div>
+
+      {tab === 'counts' ? (
+        <StockCounts />
+      ) : (
+        <>
+          {banner && <ErrorBanner message={banner} onDismiss={() => setBanner('')} />}
+          {error && <ErrorBanner message={error.message} />}
 
       <div className="glass-panel" style={{ padding: 'var(--space-4)' }}>
         {isLoading ? (
@@ -105,40 +142,42 @@ export const InventoryPage: React.FC = () => {
         )}
       </div>
 
-      {target && (
-        <Modal title={`Adjust Stock — ${target.product.name}`} onClose={() => setTarget(null)}>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-4)' }}>
-            Current stock: <strong style={{ color: 'var(--text-primary)' }}>{target.product.stock_quantity}</strong>.
-            Use a negative quantity to deduct (damages, expiry, audit corrections).
-          </p>
-          <form onSubmit={submitAdjust}>
-            <div className="input-group">
-              <label className="input-label">Adjustment Quantity * (e.g. -2 or 10)</label>
-              <input
-                className="input-field"
-                type="number"
-                step="1"
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-                placeholder="0"
-                required
-              />
-            </div>
-            <div className="input-group">
-              <label className="input-label">Reason *</label>
-              <input
-                className="input-field"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Damage, expiry, physical count correction…"
-                required
-              />
-            </div>
-            <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
-              {saving ? 'Applying…' : 'Apply Adjustment'}
-            </button>
-          </form>
-        </Modal>
+          {target && (
+            <Modal title={`Adjust Stock — ${target.product.name}`} onClose={() => setTarget(null)}>
+              <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-4)' }}>
+                Current stock: <strong style={{ color: 'var(--text-primary)' }}>{target.product.stock_quantity}</strong>.
+                Use a negative quantity to deduct (damages, expiry, audit corrections).
+              </p>
+              <form onSubmit={submitAdjust}>
+                <div className="input-group">
+                  <label className="input-label">Adjustment Quantity * (e.g. -2 or 10)</label>
+                  <input
+                    className="input-field"
+                    type="number"
+                    step="1"
+                    value={qty}
+                    onChange={(e) => setQty(e.target.value)}
+                    placeholder="0"
+                    required
+                  />
+                </div>
+                <div className="input-group">
+                  <label className="input-label">Reason *</label>
+                  <input
+                    className="input-field"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Damage, expiry, physical count correction…"
+                    required
+                  />
+                </div>
+                <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+                  {saving ? 'Applying…' : 'Apply Adjustment'}
+                </button>
+              </form>
+            </Modal>
+          )}
+        </>
       )}
     </div>
   );

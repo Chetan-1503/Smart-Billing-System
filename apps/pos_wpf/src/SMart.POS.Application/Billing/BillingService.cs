@@ -38,13 +38,16 @@ public sealed class BillingService
         _display = display;
     }
 
+    /// <summary>Most recent bills saved on this counter (for the Recent Bills dialog).</summary>
+    public Task<List<Sale>> GetRecentSalesAsync(int limit = 20, CancellationToken ct = default) =>
+        _sales.GetRecentAsync(limit, ct);
+
     public async Task<Sale> CompleteSaleAsync(
         PaymentSplit payment,
         string? customerName = null,
         string? customerPhone = null,
         CancellationToken ct = default)
-    {
-        if (_cart.IsEmpty)
+    {        if (_cart.IsEmpty)
         {
             throw new InvalidOperationException("Cart is empty.");
         }
@@ -84,6 +87,33 @@ public sealed class BillingService
     {
         var config = await _config.LoadAsync(ct);
         await TryPrintReceiptAsync(sale, config, ct);
+    }
+
+    /// <summary>
+    /// Reprints a saved bill (F7 recent-bill print). Loads the line items from
+    /// local storage first, then emits the same ESC/POS receipt as a live sale.
+    /// Returns false when no printer is configured / printing failed.
+    /// </summary>
+    public async Task<bool> ReprintReceiptAsync(Sale sale, CancellationToken ct = default)
+    {
+        if (_printer is NullReceiptPrinter)
+        {
+            return false;
+        }
+
+        sale.Items = await _sales.GetItemsAsync(sale.Id, ct);
+        var config = await _config.LoadAsync(ct);
+
+        try
+        {
+            await _printer.PrintRawAsync(
+                EscPosBuilder.BuildReceiptBytes(EscPosBuilder.BuildReceiptText(sale, config, sale.Items)), ct);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private Sale BuildSale(

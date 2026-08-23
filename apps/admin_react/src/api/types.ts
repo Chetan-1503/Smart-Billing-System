@@ -111,6 +111,7 @@ export interface Sale {
   tax_amount: number;
   discount_amount: number;
   grand_total: number;
+  payment_method?: string | null;
   created_at: string;
 }
 
@@ -307,6 +308,121 @@ export interface ReturnResponse {
   items: ReturnItem[];
 }
 
+/* ─── Expenses ─── */
+
+export interface Expense {
+  id: string;
+  store_id: string | null;
+  category: string;
+  description: string;
+  amount: number;
+  expense_date: string;
+  payment_method: string | null;
+  receipt_reference: string | null;
+  recorded_by: string | null;
+  created_at: string;
+}
+
+export interface CreateExpenseRequest {
+  category: string;
+  description: string;
+  amount: number;
+  expense_date?: string;
+  payment_method?: string;
+  receipt_reference?: string;
+}
+
+export interface CategoryTotal {
+  category: string;
+  entry_count: number;
+  total: number;
+}
+
+/* ─── Stock Counts ─── */
+
+export type StockCountStatus = 'OPEN' | 'COMPLETED' | 'CANCELLED';
+
+export interface StockCountSession {
+  id: string;
+  store_id: string | null;
+  status: StockCountStatus;
+  category_filter: string | null;
+  notes: string | null;
+  started_by: string | null;
+  completed_by: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface CountSessionSummary extends StockCountSession {
+  items_total: number;
+  items_counted: number;
+  variance_units: number;
+  variance_value: number;
+}
+
+export interface StockCountItem {
+  id: string;
+  count_id: string;
+  product_id: string;
+  sku: string;
+  name: string;
+  category: string | null;
+  expected_quantity: number;
+  counted_quantity: number | null;
+}
+
+/* ─── Product history ─── */
+
+export interface HistoryLedgerRow {
+  id: string;
+  transaction_type: string;
+  reference_type: string | null;
+  reference_id: string | null;
+  quantity_change: number;
+  quantity_before: number;
+  quantity_after: number;
+  created_at: string;
+}
+
+export interface HistorySaleRow {
+  sale_id: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  created_at: string;
+}
+
+export interface ProductHistory {
+  ledger: HistoryLedgerRow[];
+  sales: HistorySaleRow[];
+}
+
+/* ─── Analytics ─── */
+
+export interface VelocityRow {
+  product_id: string;
+  sku: string;
+  name: string;
+  category: string | null;
+  stock_quantity: number;
+  units_30d: number;
+  avg_daily_units: number;
+  velocity: 'FAST' | 'MEDIUM' | 'SLOW' | 'DEAD';
+}
+
+export interface ReorderRow {
+  product_id: string;
+  sku: string;
+  name: string;
+  category: string | null;
+  stock_quantity: number;
+  avg_daily_units: number;
+  days_of_cover: number | null;
+  suggested_order_qty: number;
+  velocity: 'FAST' | 'MEDIUM' | 'SLOW' | 'DEAD';
+}
+
 /* ─── Reports ─── */
 
 export interface DailySalesRow {
@@ -336,6 +452,8 @@ export interface ProfitReportRow {
   net_revenue: number;
   cost_of_goods: number;
   gross_profit: number;
+  operating_expenses: number;
+  net_profit: number;
 }
 
 /* ─── Audit ─── */

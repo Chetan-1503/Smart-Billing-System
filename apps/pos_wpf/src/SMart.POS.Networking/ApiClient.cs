@@ -26,6 +26,8 @@ public sealed class ApiClient
 
     public string? AccessToken { get; set; }
 
+    public string? RefreshToken { get; set; }
+
     public async Task<LoginResult?> LoginAsync(string username, string password, CancellationToken ct = default)
     {
         var response = await _http.PostAsJsonAsync("/auth/login", new
@@ -39,6 +41,7 @@ public sealed class ApiClient
         if (result is not null)
         {
             AccessToken = result.AccessToken;
+            RefreshToken = result.RefreshToken;
         }
 
         return result;

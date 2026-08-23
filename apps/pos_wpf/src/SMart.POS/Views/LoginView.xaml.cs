@@ -22,8 +22,39 @@ public partial class LoginView : UserControl
     {
         if (DataContext is LoginViewModel vm)
         {
-            vm.Password = PasswordBox.Password;
+            vm.Password = RevealToggle.IsChecked == true
+                ? PasswordReveal.Text
+                : PasswordBox.Password;
             vm.LoginCommand.Execute(null);
+        }
+    }
+
+    private void RevealToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var revealing = RevealToggle.IsChecked == true;
+        if (revealing)
+        {
+            PasswordReveal.Text = PasswordBox.Password;
+            PasswordBox.Visibility = Visibility.Collapsed;
+            PasswordReveal.Visibility = Visibility.Visible;
+            PasswordReveal.Focus();
+            PasswordReveal.CaretIndex = PasswordReveal.Text.Length;
+        }
+        else
+        {
+            PasswordBox.Password = PasswordReveal.Text;
+            PasswordReveal.Visibility = Visibility.Collapsed;
+            PasswordBox.Visibility = Visibility.Visible;
+            PasswordBox.Focus();
+        }
+    }
+
+    private void PasswordReveal_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        // Keep the secure box in sync while the reveal field is visible.
+        if (RevealToggle.IsChecked == true)
+        {
+            PasswordBox.Password = PasswordReveal.Text;
         }
     }
 

@@ -16,6 +16,7 @@ public partial class MainWindow : Window
     private readonly KeyboardWedgeBarcodeScanner _scanner;
     private BillingView? _billingView;
     private BillingViewModel? _billingVm;
+    private DashboardView? _dash;
 
     public MainWindow(IServiceProvider services, AuthService auth, IBarcodeScanner scanner)
     {
@@ -37,24 +38,26 @@ public partial class MainWindow : Window
     private void ShowBilling()
     {
         _billingVm ??= _services.GetRequiredService<BillingViewModel>();
-        _billingView ??= new BillingView { DataContext = _billingVm };
+        _billingView ??= new BillingView(_auth, _billingVm);
         MainContent.Content = _billingView;
         _billingView.FocusSearch();
     }
 
+    /// <summary>Logout hook for views that live outside the shell.</summary>
+    public void LogoutFromShell() => Logout();
+
     /// <summary>
-    /// Single-app routing: privileged roles get the full ERP shell
-    /// (native POS + embedded admin dashboard), everyone else goes straight to POS.
+    /// Role routing: privileged roles get the ERP dashboard only; everyone
+    /// else lands directly in the kirana billing counter.
     /// </summary>
     private void ShowAfterLogin()
     {
-        if (ShellView.CanAccessDashboard(_auth.Role))
+        if (CanAccessDashboard(_auth.Role))
         {
-            _billingVm ??= _services.GetRequiredService<BillingViewModel>();
-            _billingView ??= new BillingView { DataContext = _billingVm };
-            var shell = new ShellView(_auth, _billingView, Logout);
-            MainContent.Content = shell;
-            _billingView.FocusSearch();
+            var api = _services.GetRequiredService<SMart.POS.Networking.ApiClient>();
+            var dash = new DashboardView(_auth, Logout, api);
+            _dash = dash;
+            MainContent.Content = dash;
         }
         else
         {
@@ -62,8 +65,15 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Roles that manage the store see the ERP dashboard only.</summary>
+    public static bool CanAccessDashboard(string? role) =>
+        role is "OWNER" or "ADMIN" or "MANAGER" or "ACCOUNTANT" or "INVENTORY_MANAGER";
+
     private void Logout()
     {
+        // Wipe the embedded dashboard's SSO tokens before the view goes away.
+        _dash?.ClearDashboardSession();
+        _dash = null;
         _auth.Logout();
         MainContent.Content = null;
         ShowLogin();
@@ -71,15 +81,83 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (MainContent.Content is not BillingView)
+        if (MainContent.Content is not BillingView billing || _billingVm is null)
         {
             return;
         }
 
-        if (e.Key == Key.F9)
+        // ── Function-key shortcuts (tunneling — beats DataGrid/TextBox internal handling) ──
+        switch (e.Key)
         {
-            e.Handled = true;
-            _ = _billingVm?.CompleteSaleAsync();
+            case Key.F2:
+                e.Handled = true;
+                billing.FocusSearch();
+                return;
+            case Key.F3:
+                e.Handled = true;
+                _ = _billingVm.AddItemAsync();
+                return;
+            case Key.F6:
+                e.Handled = true;
+                _billingVm.ClearCart();
+                return;
+            case Key.F4:
+                e.Handled = true;
+                _billingVm.NewBill();
+                return;
+            case Key.F7:
+                e.Handled = true;
+                billing.ShowRecentBills();
+                return;
+            case Key.F8:
+                e.Handled = true;
+                _billingVm.HoldBill();
+                return;
+            case Key.F10:
+                e.Handled = true;
+                billing.ShowHeldBills();
+                return;
+            case Key.F9:
+                e.Handled = true;
+                _ = _billingVm.CompleteSaleAsync();
+                return;
+            case Key.H when Keyboard.Modifiers == ModifierKeys.Control:
+                e.Handled = true;
+                billing.ShowHeldBills();
+                return;
+            case Key.R when Keyboard.Modifiers == ModifierKeys.Control:
+                e.Handled = true;
+                billing.ShowRecentBills();
+                return;
+            case Key.Escape:
+                if (_billingVm.ShowReceipt)
+                {
+                    e.Handled = true;
+                    _billingVm.CloseReceipt();
+                    return;
+                }
+                if (_billingVm.SearchText.Length > 0)
+                {
+                    e.Handled = true;
+                    _billingVm.SearchText = string.Empty;
+                    billing.FocusSearch();
+                    return;
+                }
+                break;
+        }
+
+        // Don't feed the scanner while a modal receipt is up.
+        if (_billingVm.ShowReceipt)
+        {
+            return;
+        }
+
+        // When the cashier is editing any text box (search, qty, discount,
+        // phone, tender), keys belong to that box — let them flow natively.
+        // A scanner burst fired while the search box is focused still works:
+        // the wedge types into it and its trailing Enter triggers AddItem.
+        if (Keyboard.FocusedElement is System.Windows.Controls.TextBox)
+        {
             return;
         }
 
@@ -97,7 +175,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (KeyToChar.TryGetValue(e.Key, out var ch))
+        if (Keyboard.Modifiers == ModifierKeys.None && KeyToChar.TryGetValue(e.Key, out var ch))
         {
             e.Handled = _scanner.Feed(ch);
         }
