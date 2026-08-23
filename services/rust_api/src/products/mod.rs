@@ -19,6 +19,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/products", get(list_products).post(create_product))
         .route("/products/{id}", get(get_product).put(update_product))
+        .route("/products/{id}/history", get(product_history))
         .route("/products/barcode/{barcode}", get(get_product_by_barcode))
 }
 
@@ -198,4 +199,81 @@ pub async fn update_product(
     }));
 
     Ok(ApiResponse::ok_with_message(product, "Product updated"))
+}
+
+// ─── Product history: stock ledger + sales timeline ─────────────────────────
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct HistoryLedgerRow {
+    pub id: Uuid,
+    pub transaction_type: String,
+    pub reference_type: Option<String>,
+    pub reference_id: Option<Uuid>,
+    pub quantity_change: i32,
+    pub quantity_before: i32,
+    pub quantity_after: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct HistorySaleRow {
+    pub sale_id: Uuid,
+    pub quantity: i32,
+    pub unit_price: f64,
+    pub line_total: f64,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProductHistory {
+    pub ledger: Vec<HistoryLedgerRow>,
+    pub sales: Vec<HistorySaleRow>,
+}
+
+/// GET /products/{id}/history — unified movement + sales timeline for one product.
+pub async fn product_history(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<ProductHistory>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM products WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Product not found".to_string()));
+    }
+
+    // sale_items may carry product_id or only the SKU (legacy/offline rows).
+    let ledger = sqlx::query_as::<_, HistoryLedgerRow>(
+        r#"
+        SELECT id, transaction_type, reference_type, reference_id,
+               quantity_change, quantity_before, quantity_after, created_at
+        FROM inventory_transactions
+        WHERE product_id = $1
+        ORDER BY created_at DESC
+        LIMIT 200
+        "#,
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    let sales = sqlx::query_as::<_, HistorySaleRow>(
+        r#"
+        SELECT s.id AS sale_id, si.quantity, si.unit_price, si.line_total, s.created_at
+        FROM sale_items si
+        JOIN sales s ON s.id = si.sale_id
+        WHERE si.product_id = $1
+           OR (si.product_id IS NULL AND si.sku = (SELECT sku FROM products WHERE id = $1))
+        ORDER BY s.created_at DESC
+        LIMIT 200
+        "#,
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::ok(ProductHistory { ledger, sales }))
 }

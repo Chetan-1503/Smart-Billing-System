@@ -96,8 +96,64 @@ public sealed class SaleRepository : ISaleRepository
         return results;
     }
 
-    public async Task MarkSyncedAsync(Guid saleId, CancellationToken ct = default)
+    public async Task<List<Sale>> GetRecentAsync(int limit = 20, CancellationToken ct = default)
     {
+        var results = new List<Sale>();
+        using var connection = _factory.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone,
+                   subtotal, taxable_amount, cgst_amount, sgst_amount, discount_amount,
+                   grand_total, payment_split_json, created_at, status
+            FROM sales ORDER BY created_at DESC LIMIT $limit
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+
+        using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            results.Add(ReadSale(reader));
+        }
+
+        return results;
+    }
+
+    public async Task<List<SaleItem>> GetItemsAsync(Guid saleId, CancellationToken ct = default)
+    {
+        var results = new List<SaleItem>();
+        using var connection = _factory.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, sku, product_name, quantity, unit_price, discount_amount,
+                   gst_rate, taxable_amount, cgst_amount, sgst_amount, line_total
+            FROM sale_items WHERE sale_id = $sale ORDER BY rowid ASC
+            """;
+        command.Parameters.AddWithValue("$sale", saleId.ToString());
+
+        using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            results.Add(new SaleItem
+            {
+                Id = Guid.Parse(reader.GetString(0)),
+                SaleId = saleId,
+                Sku = reader.GetString(1),
+                ProductName = reader.GetString(2),
+                Quantity = reader.GetInt32(3),
+                UnitPrice = reader.GetDecimal(4),
+                DiscountAmount = reader.GetDecimal(5),
+                GstRate = reader.GetDecimal(6),
+                TaxableAmount = reader.GetDecimal(7),
+                CgstAmount = reader.GetDecimal(8),
+                SgstAmount = reader.GetDecimal(9),
+                LineTotal = reader.GetDecimal(10),
+            });
+        }
+
+        return results;
+    }
+
+    public async Task MarkSyncedAsync(Guid saleId, CancellationToken ct = default)    {
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE sales SET status = 'SYNCED' WHERE id = $id";

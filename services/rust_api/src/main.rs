@@ -1,10 +1,13 @@
 mod audit;
+mod admin;
+mod analytics;
 mod auth;
 mod billing;
 mod common;
 mod config;
 mod customers;
 mod database;
+mod expenses;
 mod inventory;
 mod middleware;
 mod payments;
@@ -37,6 +40,9 @@ async fn main() {
     }
 
     let server_port = config.server_port;
+    let server_host = config.server_host.clone();
+    let config_store_name = config.store_name.clone();
+    let config_redis_url = config.redis_url.clone();
     let pool = create_pool(&config.database_url).await;
 
     let (events, _) =
@@ -73,18 +79,32 @@ async fn main() {
         .merge(suppliers::router())
         .merge(customers::router())
         .merge(returns::router())
+        .merge(expenses::router())
         .merge(reports::router())
         .merge(sync::router())
         .merge(realtime::router())
         .merge(audit::router())
+        .merge(analytics::router())
+        .merge(admin::router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::middleware::rbac::rbac_guard,
+        ))
         .layer(axum::middleware::from_fn(
             crate::middleware::rate_limit::security_headers,
         ))
         .layer(cors)
         .with_state(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], server_port));
-    tracing::info!("Smart Billing Rust API Server listening on http://{}", addr);
+    let addr: SocketAddr = format!("{}:{}", server_host, server_port)
+        .parse()
+        .expect("Invalid SERVER_HOST/PORT configuration");
+    tracing::info!(
+        "Smart Billing Rust API Server ({}) listening on http://{}",
+        config_store_name,
+        addr
+    );
+    tracing::debug!("Redis configured at {} (realtime currently in-process)", config_redis_url);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await

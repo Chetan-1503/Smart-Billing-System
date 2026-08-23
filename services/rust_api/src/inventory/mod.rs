@@ -1,3 +1,5 @@
+pub mod counts;
+
 use std::sync::Arc;
 
 use axum::{
@@ -19,6 +21,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/inventory", get(get_inventory_stock))
         .route("/inventory/{product_id}", get(get_inventory_by_product))
         .route("/inventory/adjust", post(adjust_inventory))
+        .merge(counts::router())
 }
 
 #[derive(Debug, Serialize, FromRow)]

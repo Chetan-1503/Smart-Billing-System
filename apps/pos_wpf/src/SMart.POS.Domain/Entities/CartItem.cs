@@ -35,6 +35,20 @@ public sealed class CartItem : INotifyPropertyChanged
 
     public decimal DiscountAmount { get; set; }
 
+    /// <summary>Line discount expressed as % of the gross line value.</summary>
+    public decimal DiscountPercent
+    {
+        get => GrossSubtotal == 0m
+            ? 0m
+            : Math.Round(TotalDiscount / GrossSubtotal * 100m, 2);
+        set
+        {
+            var pct = Math.Clamp(value, 0m, 100m);
+            DiscountAmount = Math.Round(GrossSubtotal * pct / 100m, 2);
+            NotifyComputed();
+        }
+    }
+
     public decimal GrossSubtotal => Product.SellingPrice * Quantity;
 
     public decimal TotalDiscount => DiscountAmount;
@@ -63,8 +77,13 @@ public sealed class CartItem : INotifyPropertyChanged
         foreach (var name in new[]
                  {
                      nameof(Quantity), nameof(GrossSubtotal), nameof(TotalDiscount),
+<<<<<<< HEAD
                      nameof(NetSubtotal), nameof(TaxableAmount), nameof(TotalGst),
                      nameof(CgstAmount), nameof(SgstAmount), nameof(LineTotal),
+=======
+                     nameof(DiscountPercent), nameof(NetSubtotal), nameof(TaxableAmount),
+                     nameof(TotalGst), nameof(CgstAmount), nameof(SgstAmount), nameof(LineTotal),
+>>>>>>> version-2
                  })
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

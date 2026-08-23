@@ -59,19 +59,3 @@ where
     }
 }
 
-/// Axum extractor that requires a specific role (or higher).
-/// Use like: `RequireRole::<"MANAGER">` or build a custom extractor per role.
-pub struct RequirePermission {
-    pub claims: Claims,
-}
-
-impl RequirePermission {
-    /// Check if the user's role has sufficient privilege.
-    /// Role hierarchy: OWNER > ADMIN > MANAGER > CASHIER
-    pub fn has_role_at_least(user_role: &str, required_role: &str) -> bool {
-        let hierarchy = ["CASHIER", "ACCOUNTANT", "INVENTORY_MANAGER", "MANAGER", "ADMIN", "OWNER"];
-        let user_level = hierarchy.iter().position(|&r| r == user_role).unwrap_or(0);
-        let required_level = hierarchy.iter().position(|&r| r == required_role).unwrap_or(usize::MAX);
-        user_level >= required_level
-    }
-}

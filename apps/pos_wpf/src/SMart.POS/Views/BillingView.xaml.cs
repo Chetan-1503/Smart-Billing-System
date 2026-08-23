@@ -1,7 +1,18 @@
+<<<<<<< HEAD
+=======
+using System.Globalization;
+>>>>>>> version-2
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+<<<<<<< HEAD
+=======
+using System.Windows.Threading;
+using SMart.POS.Domain.Entities;
+using SMart.POS.Infrastructure;
+>>>>>>> version-2
 using SMart.POS.Theming;
 using SMart.POS.ViewModels;
 
@@ -10,6 +21,8 @@ namespace SMart.POS.Views;
 public partial class BillingView : UserControl
 {
     private BillingViewModel? _vm;
+    private readonly AuthService? _auth;
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public BillingView()
     {
@@ -19,19 +32,199 @@ public partial class BillingView : UserControl
         {
             UpdateThemeToggle();
             BuildAccentSwatches();
+<<<<<<< HEAD
         };
+=======
+            UpdateClock(null, null!);
+            FocusSearch();
+        };
+        _clock.Tick += UpdateClock;
+        _clock.Start();
+>>>>>>> version-2
     }
+
+    public BillingView(AuthService auth, BillingViewModel vm) : this()
+    {
+        _auth = auth;
+        DataContext = vm;
+        CashierName.Text = string.IsNullOrWhiteSpace(auth.Username) ? "cashier" : auth.Username;
+        CashierRole.Text = PresentRole(auth.Role);
+    }
+
+    private static string PresentRole(string? role) =>
+        string.IsNullOrWhiteSpace(role) ? "Cashier" : role.ToUpperInvariant();
 
     public void FocusSearch() => SearchBox.Focus();
 
+    // ── Clock ────────────────────────────────────────────────────────────────
+
+    private void UpdateClock(object? sender, EventArgs e) =>
+        HeaderClock.Text = DateTime.Now.ToString("ddd, dd MMM yyyy  ·  HH:mm:ss");
+
+    // ── Search / header actions ──────────────────────────────────────────────
+
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && !e.Handled)
         {
             _ = _vm?.AddItemAsync();
         }
     }
 
+<<<<<<< HEAD
+=======
+    private void NewBill_Click(object sender, RoutedEventArgs e) => _vm?.NewBill();
+
+    private void HoldBill_Click(object sender, RoutedEventArgs e) => _vm?.HoldBill();
+
+    private void HeldBills_Click(object sender, RoutedEventArgs e) => ShowHeldBills();
+
+    private void RecentBills_Click(object sender, RoutedEventArgs e) => ShowRecentBills();
+
+    private void Logout_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow owner)
+        {
+            owner.LogoutFromShell();
+        }
+    }
+
+    // ── Held bills (Ctrl+H / F10 list) ───────────────────────────────────────
+
+    public void ShowHeldBills()
+    {
+        var vm = _vm;
+        if (vm is null || vm.HeldBills.Count == 0)
+        {
+            if (vm is not null)
+            {
+                vm.StatusMessage = "No held bills.";
+            }
+            return;
+        }
+
+        var dlg = BuildListDialog("HELD BILLS", "Restore");
+        foreach (var held in vm.HeldBills)
+        {
+            var captured = held;
+            var row = AddDialogRow(dlg,
+                $"{captured.Label}{(string.IsNullOrWhiteSpace(captured.Phone) ? "" : $" · {captured.Phone}")}");
+            row.Actions.Children.Clear();
+
+            var restore = new Button { Content = "Restore", Style = (Style)FindResource("BtnPrimary") };
+            restore.Click += (_, _) => { vm.RestoreHeld(captured); dlg.Close(); };
+
+            var discard = new Button { Content = "Discard", Style = (Style)FindResource("BtnDangerGhost") };
+            discard.Click += (_, _) =>
+            {
+                vm.DeleteHeld(captured);
+                row.Panel.Visibility = Visibility.Collapsed;
+            };
+
+            row.Actions.Children.Add(discard);
+            row.Actions.Children.Add(restore);
+        }
+
+        dlg.ShowDialog();
+    }
+
+    // ── Recent bills (Ctrl+R) ────────────────────────────────────────────────
+
+    public async void ShowRecentBills()
+    {
+        var vm = _vm;
+        if (vm is null)
+        {
+            return;
+        }
+
+        List<Sale> recent;
+        try
+        {
+            recent = await vm.GetRecentSalesAsync();
+        }
+        catch (Exception ex)
+        {
+            vm.StatusMessage = $"Could not load bills: {ex.Message}";
+            return;
+        }
+
+        if (recent.Count == 0)
+        {
+            vm.StatusMessage = "No bills saved on this counter yet.";
+            return;
+        }
+
+        var dlg = BuildListDialog("RECENT BILLS — CLICK PRINT TO REPRINT", "Print");
+        foreach (var sale in recent.Take(15))
+        {
+            var captured = sale;
+            var pay = sale.PaymentSplit.Cash > 0 ? "Cash"
+                : sale.PaymentSplit.Upi > 0 ? "UPI"
+                : sale.PaymentSplit.Card > 0 ? "Card"
+                : "Credit";
+            var row = AddDialogRow(dlg,
+                $"{sale.BillNo}   ·   {sale.CreatedAt.LocalDateTime:dd MMM HH:mm}   ·   {pay}   ·   ₹{sale.GrandTotal:0.00}");
+            row.Actions.Children.Clear();
+
+            var print = new Button { Content = "PRINT", Style = (Style)FindResource("BtnPrimary") };
+            print.Click += (_, _) => _ = vm.ReprintBillAsync(captured);
+
+            row.Actions.Children.Add(print);
+        }
+
+        dlg.ShowDialog();
+    }
+
+    private sealed record DialogRow(Border Panel, StackPanel Actions);
+
+    private Window BuildListDialog(string title, string _)
+    {
+        var dlg = new Window
+        {
+            Title = title,
+            Width = 560,
+            Height = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Window.GetWindow(this),
+            Background = (Brush)FindResource("BgBase"),
+        };
+
+        var host = new StackPanel { Margin = new Thickness(14) };
+        dlg.Content = new ScrollViewer { Content = host, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        dlg.Tag = host;
+        return dlg;
+    }
+
+    private DialogRow AddDialogRow(Window dlg, string text)
+    {
+        var host = (StackPanel)dlg.Tag;
+        var panel = new Border
+        {
+            Background = (Brush)FindResource("Surface"),
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        var inner = new DockPanel();
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        DockPanel.SetDock(actions, Dock.Right);
+        inner.Children.Add(actions);
+        inner.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = (Brush)FindResource("TextPrimary"),
+        });
+        panel.Child = inner;
+        host.Children.Add(panel);
+        return new DialogRow(panel, actions);
+    }
+
+    // ── Theme ────────────────────────────────────────────────────────────────
+
+>>>>>>> version-2
     private void ThemeToggle_Click(object sender, RoutedEventArgs e)
     {
         ThemeService.ToggleMode();
@@ -82,3 +275,16 @@ public partial class BillingView : UserControl
         }
     }
 }
+<<<<<<< HEAD
+=======
+
+/// <summary>DataGrid AlternationIndex → human 1-based row number.</summary>
+public sealed class PlusOneConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is int i ? (i + 1).ToString() : "";
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+>>>>>>> version-2

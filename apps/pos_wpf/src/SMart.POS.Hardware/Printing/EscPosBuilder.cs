@@ -39,30 +39,22 @@ public static class EscPosBuilder
 
         buffer.AppendLine(Center(config.StoreName.ToUpperInvariant()));
         buffer.AppendLine(Center(config.StoreAddress));
-        buffer.AppendLine(Center($"Phone: {config.StorePhone} | GSTIN: {config.Gstin}"));
+        buffer.AppendLine(Center($"Ph: {config.StorePhone}"));
         buffer.AppendLine(Line());
-        buffer.AppendLine(Row($"Invoice No: {sale.BillNo}", sale.CreatedAt.ToString("yyyy-MM-dd HH:mm")));
-        if (sale.CustomerName is not null || sale.CustomerPhone is not null)
+        buffer.AppendLine(Row($"Bill: {sale.BillNo}", sale.CreatedAt.ToString("dd-MM-yyyy HH:mm")));
+        if (sale.CustomerPhone is not null)
         {
-            buffer.AppendLine(Row($"Customer: {sale.CustomerName ?? "Guest"}", sale.CustomerPhone ?? ""));
+            buffer.AppendLine(Row("Customer:", sale.CustomerPhone));
         }
         buffer.AppendLine(Line());
-        buffer.AppendLine(Row("ITEM DESCRIPTION", "QTY x PRICE   TOTAL"));
+        buffer.AppendLine(Row("ITEM", "QTY x RATE    TOTAL"));
         buffer.AppendLine(Line());
 
-        decimal grossSubtotal = 0m;
-        decimal taxableTotal = 0m;
-        decimal cgstTotal = 0m;
-        decimal sgstTotal = 0m;
-        decimal grandTotal = 0m;
+        int totalUnits = 0;
 
         foreach (var item in items)
         {
-            grossSubtotal += item.Quantity * item.UnitPrice;
-            taxableTotal += item.TaxableAmount;
-            cgstTotal += item.CgstAmount;
-            sgstTotal += item.SgstAmount;
-            grandTotal += item.LineTotal;
+            totalUnits += item.Quantity;
 
             var nameLine = item.ProductName.Length > 22 ? item.ProductName[..22] : item.ProductName;
             var priceLine = $"{item.Quantity} x {item.UnitPrice:0.00}";
@@ -71,22 +63,29 @@ public static class EscPosBuilder
         }
 
         buffer.AppendLine(Line());
-        buffer.AppendLine(Row("Gross Subtotal:", $"₹{grossSubtotal:0.00}"));
-        buffer.AppendLine(Row("Taxable Amount:", $"₹{taxableTotal:0.00}"));
-        buffer.AppendLine(Row("CGST (Central Tax):", $"₹{cgstTotal:0.00}"));
-        buffer.AppendLine(Row("SGST (State Tax):", $"₹{sgstTotal:0.00}"));
-        buffer.AppendLine(Line());
-        buffer.AppendLine(Row("NET GRAND TOTAL:", $"₹{sale.GrandTotal:0.00}"));
+        buffer.AppendLine(Row($"Items: {totalUnits}", ""));
+        buffer.AppendLine(Row("GRAND TOTAL:", $"₹{sale.GrandTotal:0.00}"));
         buffer.AppendLine(Line());
 
-        buffer.AppendLine("PAYMENT TENDER BREAKDOWN:");
-        if (sale.PaymentSplit.Cash > 0) buffer.AppendLine(Row("  Cash:", $"₹{sale.PaymentSplit.Cash:0.00}"));
-        if (sale.PaymentSplit.Card > 0) buffer.AppendLine(Row("  Card/POS:", $"₹{sale.PaymentSplit.Card:0.00}"));
-        if (sale.PaymentSplit.Upi > 0) buffer.AppendLine(Row("  UPI/QR:", $"₹{sale.PaymentSplit.Upi:0.00}"));
-        if (sale.PaymentSplit.Credit > 0) buffer.AppendLine(Row("  Store Credit:", $"₹{sale.PaymentSplit.Credit:0.00}"));
+        if (sale.PaymentSplit.Cash > 0) buffer.AppendLine(Row("Cash:", $"₹{sale.PaymentSplit.Cash:0.00}"));
+        if (sale.PaymentSplit.Card > 0) buffer.AppendLine(Row("Card:", $"₹{sale.PaymentSplit.Card:0.00}"));
+        if (sale.PaymentSplit.Upi > 0) buffer.AppendLine(Row("UPI:", $"₹{sale.PaymentSplit.Upi:0.00}"));
+
+        var paidTotal = sale.PaymentSplit.Cash + sale.PaymentSplit.Card + sale.PaymentSplit.Upi;
+        var change = paidTotal - sale.GrandTotal;
+        if (change > 0.005m)
+        {
+            buffer.AppendLine(Row("Change:", $"₹{change:0.00}"));
+        }
+
+        if (sale.PaymentSplit.Credit > 0.005m)
+        {
+            buffer.AppendLine(Row("UDHAAR (Khata):", $"₹{sale.PaymentSplit.Credit:0.00}"));
+        }
+
         buffer.AppendLine(Line());
-        buffer.AppendLine(Center("Thank you for shopping with us!"));
-        buffer.AppendLine(Center("Goods once sold can be returned within 7 days."));
+        buffer.AppendLine(Center("Dhanyavaad! Phir aayiye :)"));
+        buffer.AppendLine(Center("Goods once sold — return in 7 days."));
         buffer.AppendLine();
         buffer.AppendLine();
         buffer.AppendLine();

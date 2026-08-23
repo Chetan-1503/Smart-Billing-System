@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../data/warehouse_store.dart';
+import 'mobile_auth.dart';
 
 class WarehouseSyncWorker {
   WarehouseSyncWorker({required WarehouseStore store, required this.endpointUri, this.pollInterval = const Duration(seconds: 8)})
@@ -33,13 +34,30 @@ class WarehouseSyncWorker {
         return;
       }
 
+      // The API enforces JWT + SYNC_DEVICE on every route.
+      final loggedIn = await MobileAuth.ensureLoggedIn();
+
+      final headers = <String, String>{'Content-Type': 'application/json'};
+      if (MobileAuth.isLoggedIn) {
+        headers['Authorization'] = 'Bearer ${MobileAuth.accessToken}';
+      }
+
       final response = await http.post(
         endpointUri,
-        headers: const {'Content-Type': 'application/json'},
+        headers: headers,
         body: jsonEncode({
           'events': pendingEvents.map((event) => event.toJson()).toList(growable: false),
         }),
       );
+
+      if (response.statusCode == 401 && loggedIn) {
+        // Token expired mid-session — refresh once and retry this batch.
+        MobileAuth.logout();
+        if (await MobileAuth.login()) {
+          _syncInProgress = false;
+          return syncNow();
+        }
+      }
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         await _store.markEventsSynced(pendingEvents.map((event) => event.id).toList(growable: false));

@@ -3,6 +3,15 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { PageHeader, ErrorBanner, formatMoney } from '../components/ui';
+import { useApi } from '../hooks/useApi';
+import type { ReorderRow, VelocityRow } from '../api/types';
+
+const VELOCITY_BADGE: Record<string, string> = {
+  FAST: 'badge-success',
+  MEDIUM: 'badge-info',
+  SLOW: 'badge-warning',
+  DEAD: 'badge-error',
+};
 
 const ANALYTICS_BASE =
   (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_ANALYTICS_URL ||
@@ -83,6 +92,17 @@ export const InsightsPage: React.FC = () => {
   }>('/analytics/reorder-suggestions?lead_time_days=7');
   const slow = useAnalytics<{ slow_movers: SlowMover[] }>('/analytics/slow-movers?window_days=30');
 
+  // Live, always-available intelligence from the Rust API.
+  const { data: velocity } = useApi<VelocityRow[]>('/analytics/velocity');
+  const { data: reorderLive } = useApi<ReorderRow[]>('/analytics/reorder');
+
+  const velocityCounts = (velocity ?? []).reduce<Record<string, number>>((acc, v) => {
+    acc[v.velocity] = (acc[v.velocity] ?? 0) + 1;
+    return acc;
+  }, {});
+  const movers = (velocity ?? []).filter((v) => v.velocity !== 'DEAD').slice(0, 6);
+  const reorderNeeded = (reorderLive ?? []).filter((r) => r.suggested_order_qty > 0);
+
   const chartData = (trends.data?.trends ?? []).map((t) => ({
     name: new Date(t.date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }),
     revenue: t.revenue,
@@ -96,6 +116,73 @@ export const InsightsPage: React.FC = () => {
       <PageHeader title="Insights" subtitle="Demand forecasting and inventory intelligence" />
 
       {banner && <ErrorBanner message={banner} />}
+
+      {/* ── Live inventory intelligence (Rust API — always available) ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 'var(--space-5)' }}>
+        <div className="glass-panel" style={{ padding: 'var(--space-5)' }}>
+          <SectionTitle>Product Velocity (trailing 30 days)</SectionTitle>
+          <div style={{ display: 'flex', gap: 'var(--space-3)', marginBottom: 'var(--space-4)', flexWrap: 'wrap' }}>
+            {(['FAST', 'MEDIUM', 'SLOW', 'DEAD'] as const).map((k) => (
+              <div key={k} className="glass-panel" style={{ padding: 'var(--space-2) var(--space-4)', textAlign: 'center' }}>
+                <span className={`badge ${VELOCITY_BADGE[k]}`}>{k}</span>
+                <div style={{ fontWeight: 700, marginTop: 4 }}>{velocityCounts[k] ?? 0}</div>
+              </div>
+            ))}
+          </div>
+          {movers.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>No sales in the last 30 days.</p>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr><th>Product</th><th>Units (30d)</th><th>Avg/day</th></tr>
+              </thead>
+              <tbody>
+                {movers.map((v) => (
+                  <tr key={v.product_id}>
+                    <td>{v.name}</td>
+                    <td>{v.units_30d}</td>
+                    <td>{v.avg_daily_units}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+
+        <div className="glass-panel" style={{ padding: 'var(--space-5)' }}>
+          <SectionTitle>Reorder Now (14-day coverage rule)</SectionTitle>
+          {reorderNeeded.length === 0 ? (
+            <p style={{ color: 'var(--status-success)', fontSize: '0.9rem' }}>
+              ✓ Nothing needs reordering right now.
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr><th>SKU</th><th>Product</th><th>Stock</th><th>Days cover</th><th>Order qty</th></tr>
+                </thead>
+                <tbody>
+                  {reorderNeeded.map((r) => (
+                    <tr key={r.product_id}>
+                      <td style={{ fontFamily: 'monospace' }}>{r.sku}</td>
+                      <td>{r.name}</td>
+                      <td>{r.stock_quantity}</td>
+                      <td style={{ color: r.days_of_cover !== null && r.days_of_cover < 7 ? 'var(--status-error)' : undefined, fontWeight: 600 }}>
+                        {r.days_of_cover !== null ? r.days_of_cover.toFixed(1) : '∞'}
+                      </td>
+                      <td style={{ fontWeight: 700 }}>{r.suggested_order_qty}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <h3 style={{ margin: 0, fontWeight: 600, color: 'var(--text-secondary)' }}>
+        ML forecasts <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>(requires the Python analytics service on :8100)</span>
+      </h3>
 
       <div className="glass-panel" style={{ padding: 'var(--space-5)' }}>
         <SectionTitle>Daily Revenue (Last 14 Days)</SectionTitle>
@@ -171,7 +258,6 @@ export const InsightsPage: React.FC = () => {
                     <td><span className="badge badge-muted">{s.confidence}</span></td>
                   </tr>
                 ))}
-                {reorder.data && reorder.data.suggestions.length > 0 && reorder.data.suggestions.length === 0 && null}
               </tbody>
             </table>
           </div>

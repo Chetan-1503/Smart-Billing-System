@@ -18,8 +18,13 @@ public static class ThemeService
 {
     private const string SettingsFileName = "ui_theme.json";
 
+<<<<<<< HEAD
     public static UiThemeMode Mode { get; private set; } = UiThemeMode.Dark;
     public static string AccentName { get; private set; } = "teal";
+=======
+    public static UiThemeMode Mode { get; private set; } = UiThemeMode.Light;
+    public static string AccentName { get; private set; } = "ocean";
+>>>>>>> version-2
 
     public static IReadOnlyList<AccentPreset> Accents { get; } = new[]
     {

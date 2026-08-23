@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     routing::{get, post},
     Json, Router,
 };
@@ -34,6 +34,7 @@ pub struct Sale {
     pub tax_amount: f64,
     pub discount_amount: f64,
     pub grand_total: f64,
+    pub payment_method: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -64,6 +65,7 @@ pub struct CreateSaleRequest {
     pub customer_name: Option<String>,
     pub customer_phone: Option<String>,
     pub discount_amount: Option<f64>,
+    pub payment_method: Option<String>,
     pub items: Vec<CreateSaleItem>,
 }
 
@@ -77,16 +79,30 @@ pub struct CreateSaleItem {
     pub discount_amount: Option<f64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ListSalesParams {
+    pub limit: Option<i64>,
+}
+
 pub async fn list_sales(
     State(state): State<Arc<AppState>>,
+    Query(params): Query<ListSalesParams>,
 ) -> Result<Json<ApiResponse<Vec<Sale>>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    let sales = sqlx::query_as::<_, Sale>(
-        "SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone, subtotal, tax_amount, discount_amount, grand_total, created_at FROM sales ORDER BY created_at DESC",
-    )
-    .fetch_all(pool)
-    .await?;
+    let limit = params.limit.unwrap_or(0).clamp(0, 500);
+    let sql = if limit > 0 {
+        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s ORDER BY created_at DESC LIMIT $1"
+    } else {
+        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s ORDER BY created_at DESC"
+    };
+
+    let mut query = sqlx::query_as::<_, Sale>(sql);
+    if limit > 0 {
+        query = query.bind(limit);
+    }
+
+    let sales = query.fetch_all(pool).await?;
 
     Ok(ApiResponse::list(sales))
 }
@@ -98,7 +114,7 @@ pub async fn get_sale(
     let pool = require_pool(&state.pool)?;
 
     let sale = sqlx::query_as::<_, Sale>(
-        "SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone, subtotal, tax_amount, discount_amount, grand_total, created_at FROM sales WHERE id = $1",
+        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -256,15 +272,22 @@ pub async fn create_sale(
 
     // Payment record — always captured inside the same transaction
     let payment_no = format!("PAY-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+    let payment_method = req
+        .payment_method
+        .as_deref()
+        .map(|m| m.to_uppercase())
+        .filter(|m| matches!(m.as_str(), "CASH" | "UPI" | "CARD" | "CREDIT"))
+        .unwrap_or_else(|| "CASH".to_string());
     sqlx::query(
         r#"
         INSERT INTO payments (sale_id, payment_no, amount, payment_method, status, received_by)
-        VALUES ($1, $2, $3, 'CASH', 'PAID', $4)
+        VALUES ($1, $2, $3, $4, 'PAID', $5)
         "#,
     )
     .bind(sale_id)
     .bind(&payment_no)
     .bind(grand_total)
+    .bind(&payment_method)
     .bind(req.cashier_id)
     .execute(&mut *tx)
     .await?;
@@ -319,6 +342,7 @@ pub async fn create_sale(
         tax_amount: tax_total,
         discount_amount: discount,
         grand_total,
+        payment_method: Some(payment_method),
         created_at: Utc::now(),
     };
 
@@ -341,7 +365,21 @@ pub async fn cancel_sale(
     .await?;
 
     for item in &items {
-        // Restore inventory
+        // Restore inventory and capture the movement in the stock ledger.
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_transactions
+                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+            SELECT id, 'RETURN', 'SALE_CANCEL', $1, $2, stock_quantity, stock_quantity + $2
+            FROM products WHERE sku = $3
+            "#,
+        )
+        .bind(id)
+        .bind(item.quantity)
+        .bind(&item.sku)
+        .execute(&mut *tx)
+        .await?;
+
         sqlx::query("UPDATE products SET stock_quantity = stock_quantity + $1 WHERE sku = $2")
             .bind(item.quantity)
             .bind(&item.sku)

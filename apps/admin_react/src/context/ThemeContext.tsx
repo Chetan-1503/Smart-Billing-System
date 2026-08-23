@@ -10,11 +10,19 @@ export interface AccentPreset {
 }
 
 export const ACCENTS: AccentPreset[] = [
+<<<<<<< HEAD
   { name: 'teal', label: 'Teal', primary: '#00d4aa', secondary: '#00b4d8' },
   { name: 'blue', label: 'Ocean', primary: '#3b82f6', secondary: '#60a5fa' },
   { name: 'violet', label: 'Violet', primary: '#8b5cf6', secondary: '#c084fc' },
   { name: 'amber', label: 'Amber', primary: '#f59e0b', secondary: '#fbbf24' },
   { name: 'rose', label: 'Rose', primary: '#ec4899', secondary: '#f472b6' },
+=======
+  { name: 'emerald', label: 'S Mart Green', primary: '#16a34a', secondary: '#15803d' },
+  { name: 'blue', label: 'Retail Blue', primary: '#2563eb', secondary: '#3b82f6' },
+  { name: 'teal', label: 'Teal', primary: '#00d4aa', secondary: '#00b4d8' },
+  { name: 'violet', label: 'Violet', primary: '#8b5cf6', secondary: '#c084fc' },
+  { name: 'amber', label: 'Amber', primary: '#f59e0b', secondary: '#fbbf24' },
+>>>>>>> version-2
 ];
 
 const DEFAULT_ACCENT = ACCENTS[0];
@@ -28,7 +36,11 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
+<<<<<<< HEAD
   mode: 'dark',
+=======
+  mode: 'light',
+>>>>>>> version-2
   accent: DEFAULT_ACCENT,
   setMode: () => {},
   toggleMode: () => {},
@@ -69,7 +81,11 @@ const applyTheme = (mode: ThemeMode, accent: AccentPreset) => {
 };
 
 const loadSaved = (): { mode: ThemeMode; accent: AccentPreset } => {
+<<<<<<< HEAD
   let mode: ThemeMode = 'dark';
+=======
+  let mode: ThemeMode = 'light';
+>>>>>>> version-2
   let accent = DEFAULT_ACCENT;
   try {
     const savedMode = localStorage.getItem('smart_theme_mode');

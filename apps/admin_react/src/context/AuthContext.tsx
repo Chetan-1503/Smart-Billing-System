@@ -28,9 +28,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (token) {
         try {
           const response = await apiClient.get<User>('/auth/me') as any;
-          if (response.user_id) {
+          // Prefer the human-readable username; older tokens only carry a UUID subject.
+          const displayName = response.username ?? response.user_id;
+          if (displayName) {
             setUser({
-              user_id: response.user_id,
+              user_id: displayName,
               role: (response.role ?? '').toUpperCase(),
             });
           }

@@ -19,6 +19,8 @@ public interface ISaleRepository
     Task<List<Sale>> GetPendingSyncAsync(CancellationToken ct = default);
     Task MarkSyncedAsync(Guid saleId, CancellationToken ct = default);
     Task<Sale?> GetByBillNoAsync(string billNo, CancellationToken ct = default);
+    Task<List<Sale>> GetRecentAsync(int limit = 20, CancellationToken ct = default);
+    Task<List<SaleItem>> GetItemsAsync(Guid saleId, CancellationToken ct = default);
 }
 
 public interface ISyncQueueRepository

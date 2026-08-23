@@ -103,10 +103,22 @@ pub async fn create_user(
     let password_hash = hash_password(&req.password)?;
     let role = req.role.unwrap_or_else(|| "CASHIER".to_string());
 
+    // Reject unknown roles early: a role with no matching row would yield an
+    // empty permission set, which the RBAC middleware treats as full bypass.
+    let role_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE upper(name) = upper($1)",
+    )
+    .bind(&role)
+    .fetch_optional(pool)
+    .await?;
+    if role_id.is_none() {
+        return Err(AppError::ValidationError(format!("Unknown role: {role}")));
+    }
+
     let user = sqlx::query_as::<_, User>(&format!(
         r#"
-        INSERT INTO users (username, password_hash, full_name, email, phone, role, store_id, is_active)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+        INSERT INTO users (username, password_hash, full_name, email, phone, role, role_id, store_id, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
         RETURNING {USER_COLUMNS}
         "#
     ))
@@ -116,6 +128,7 @@ pub async fn create_user(
     .bind(&req.email)
     .bind(&req.phone)
     .bind(role)
+    .bind(role_id)
     .bind(req.store_id)
     .fetch_one(pool)
     .await?;
@@ -133,6 +146,19 @@ pub async fn update_user(
     let mut updates: Vec<String> = Vec::new();
     let mut idx = 2usize;
 
+    if let Some(new_role) = &req.role {
+        // Reject unknown roles early: a role with no matching row would yield
+        // an empty permission set, which the RBAC middleware treats as full bypass.
+        let exists: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM roles WHERE upper(name) = upper($1)")
+                .bind(new_role)
+                .fetch_optional(pool)
+                .await?;
+        if exists.is_none() {
+            return Err(AppError::ValidationError(format!("Unknown role: {new_role}")));
+        }
+    }
+
     if req.full_name.is_some() {
         updates.push(format!("full_name = ${idx}"));
         idx += 1;
@@ -146,7 +172,12 @@ pub async fn update_user(
         idx += 1;
     }
     if req.role.is_some() {
-        updates.push(format!("role = ${idx}"));
+        // Keep role_id in lockstep with the role text — the permission join
+        // matches on either, so letting them drift silently preserves the
+        // OLD role's permissions.
+        updates.push(format!(
+            "role = ${idx}, role_id = (SELECT id FROM roles WHERE upper(name) = upper(${idx}))"
+        ));
         idx += 1;
     }
     if req.store_id.is_some() {
@@ -179,6 +210,7 @@ pub async fn update_user(
         if let Some(v) = &req.is_active { qb = qb.bind(v); }
         qb = qb.bind(hash);
         let user = qb.fetch_one(pool).await?;
+        crate::middleware::rbac::invalidate_user(&id.to_string()).await;
         return Ok(ApiResponse::ok_with_message(user, "User updated"));
     }
 
@@ -196,6 +228,9 @@ pub async fn update_user(
     if let Some(v) = &req.is_active { qb = qb.bind(v); }
 
     let user = qb.fetch_one(pool).await?;
+
+    // Role/permission changes must reach the RBAC cache immediately.
+    crate::middleware::rbac::invalidate_user(&id.to_string()).await;
 
     Ok(ApiResponse::ok_with_message(user, "User updated"))
 }
