@@ -77,13 +77,8 @@ public sealed class CartItem : INotifyPropertyChanged
         foreach (var name in new[]
                  {
                      nameof(Quantity), nameof(GrossSubtotal), nameof(TotalDiscount),
-<<<<<<< HEAD
-                     nameof(NetSubtotal), nameof(TaxableAmount), nameof(TotalGst),
-                     nameof(CgstAmount), nameof(SgstAmount), nameof(LineTotal),
-=======
                      nameof(DiscountPercent), nameof(NetSubtotal), nameof(TaxableAmount),
                      nameof(TotalGst), nameof(CgstAmount), nameof(SgstAmount), nameof(LineTotal),
->>>>>>> version-2
                  })
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

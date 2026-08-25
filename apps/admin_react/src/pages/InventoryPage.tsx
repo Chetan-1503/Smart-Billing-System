@@ -7,6 +7,7 @@ import { Badge, ErrorBanner, Modal, PageHeader } from '../components/ui';
 import { Download } from 'lucide-react';
 import { downloadCsv } from '../utils/csv';
 import { StockCounts } from '../components/StockCounts';
+import { ExpiryAlerts } from '../components/ExpiryAlerts';
 
 interface AdjustTarget {
   product: InventoryStock;
@@ -60,6 +61,7 @@ export const InventoryPage: React.FC = () => {
 
   return (
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
+      <ExpiryAlerts />
       <PageHeader title="Inventory" subtitle="Live stock levels across the catalog" />
 
       <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'space-between' }}>

@@ -11,6 +11,7 @@ import type { InventoryReportRow } from '../api/types';
 
 const LINKS = [
   { to: '/', label: 'Dashboard' },
+  { to: '/pos', label: '⚡ POS' },
   { to: '/sales', label: 'Sales' },
   { to: '/products', label: 'Products' },
   { to: '/inventory', label: 'Inventory' },

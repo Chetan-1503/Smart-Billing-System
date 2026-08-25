@@ -20,20 +20,19 @@ public sealed class BillingViewModel : ViewModelBase
     private string _selectedPaymentMethod = "CASH";
     private decimal _receivedAmount;
     private bool _receivedDirty;
+    private decimal _onlineAmount;
+    private bool _onlineDirty;
     private string _statusMessage = "Ready.";
     private bool _showReceipt;
     private string _lastBillNo = string.Empty;
     private decimal _lastGrandTotal;
     private int _lastUnits;
     private string _lastPaymentSummary = string.Empty;
-<<<<<<< HEAD
-=======
 
-    public static readonly string[] PaymentMethods = { "CASH", "UPI", "CARD", "CREDIT" };
+    public static readonly string[] PaymentMethods = { "CASH", "UPI", "CARD" };
 
     /// <summary>A cart parked with F10, restorable via Ctrl+H.</summary>
     public sealed record HeldBill(string Label, IReadOnlyList<CartItem> Items, string Phone, string Method, DateTimeOffset SavedAt);
->>>>>>> version-2
 
     public BillingViewModel(
         ProductCatalogService catalog,
@@ -50,11 +49,10 @@ public sealed class BillingViewModel : ViewModelBase
         CompleteSaleCommand = new RelayCommand(() => _ = CompleteSaleAsync());
         ClearCartCommand = new RelayCommand(ClearCart);
         CloseReceiptCommand = new RelayCommand(CloseReceipt);
-<<<<<<< HEAD
-=======
         NewBillCommand = new RelayCommand(NewBill);
         HoldBillCommand = new RelayCommand(HoldBill);
->>>>>>> version-2
+        FullCashCommand = new RelayCommand(FillExactCash);
+        FullOnlineCommand = new RelayCommand(FillExactOnline);
         AddToCartCommand = new ParameterRelayCommand(p => { if (p is Product product) AddToCart(product); });
         IncrementItemCommand = new ParameterRelayCommand(p => { if (p is CartItem item) ChangeQuantity(item, item.Quantity + 1); });
         DecrementItemCommand = new ParameterRelayCommand(p => { if (p is CartItem item) ChangeQuantity(item, item.Quantity - 1); });
@@ -68,11 +66,8 @@ public sealed class BillingViewModel : ViewModelBase
 
     public ObservableCollection<Product> SearchResults { get; } = new();
 
-<<<<<<< HEAD
-=======
     public List<HeldBill> HeldBills { get; } = new();
 
->>>>>>> version-2
     public string SearchText
     {
         get => _searchText;
@@ -83,15 +78,6 @@ public sealed class BillingViewModel : ViewModelBase
                 _ = LoadSearchResultsAsync();
             }
         }
-<<<<<<< HEAD
-    }
-
-    public string CustomerName
-    {
-        get => _customerName;
-        set => SetProperty(ref _customerName, value);
-=======
->>>>>>> version-2
     }
 
     public string CustomerPhone
@@ -112,7 +98,7 @@ public sealed class BillingViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Amount the customer handed over. Defaults to the bill total.</summary>
+    /// <summary>Cash handed over. Defaults to the bill total until typed.</summary>
     public decimal ReceivedAmount
     {
         get => _receivedAmount;
@@ -120,6 +106,20 @@ public sealed class BillingViewModel : ViewModelBase
         {
             _receivedDirty = true;
             if (SetProperty(ref _receivedAmount, value))
+            {
+                OnCartChanged();
+            }
+        }
+    }
+
+    /// <summary>UPI / Card ("online") amount. Must be entered before printing.</summary>
+    public decimal OnlineAmount
+    {
+        get => _onlineAmount;
+        set
+        {
+            _onlineDirty = true;
+            if (SetProperty(ref _onlineAmount, value))
             {
                 OnCartChanged();
             }
@@ -164,50 +164,43 @@ public sealed class BillingViewModel : ViewModelBase
         private set => SetProperty(ref _lastPaymentSummary, value);
     }
 
-<<<<<<< HEAD
-=======
     public int ItemCount => Items.Count;
     public decimal Subtotal => _cart.GrossSubtotal;
     public decimal GstTotal => _cart.TotalGst;
->>>>>>> version-2
     public decimal GrandTotal => _cart.GrandTotal;
     public decimal Discount => _cart.TotalDiscount;
     public int TotalUnits => _cart.TotalUnits;
-<<<<<<< HEAD
-=======
 
-    /// <summary>Change to hand back, or the khata balance still owed.</summary>
-    public string SettlementText
+    /// <summary>Tendered amount for the ACTIVE payment method (0 until the cashier types).</summary>
+    private decimal Tendered => SelectedPaymentMethod switch
+    {
+        "CASH" => _receivedDirty ? _receivedAmount : 0m,
+        "UPI" or "CARD" => _onlineDirty ? _onlineAmount : 0m,
+        _ => 0m,
+    };
+
+    /// <summary>Change to hand back, or the amount still owed by the customer.</summary>
+    public string RemainingText
     {
         get
         {
-            var received = _receivedDirty ? _receivedAmount : _cart.GrandTotal;
-            var diff = received - _cart.GrandTotal;
+            var diff = Tendered - GrandTotal;
             return diff >= 0m
                 ? $"CHANGE ₹{diff:0.00}"
-                : $"UDHAAR (KHATA) ₹{-diff:0.00}";
+                : $"REMAINING ₹{-diff:0.00}";
         }
     }
 
-    public bool HasShortfall
-    {
-        get
-        {
-            var received = _receivedDirty ? _receivedAmount : _cart.GrandTotal;
-            return received < _cart.GrandTotal - 0.005m;
-        }
-    }
->>>>>>> version-2
+    public bool HasShortfall => Tendered < GrandTotal - 0.005m;
 
     public ICommand AddItemCommand { get; }
     public ICommand CompleteSaleCommand { get; }
     public ICommand ClearCartCommand { get; }
     public ICommand CloseReceiptCommand { get; }
-<<<<<<< HEAD
-=======
     public ICommand NewBillCommand { get; }
     public ICommand HoldBillCommand { get; }
->>>>>>> version-2
+    public ICommand FullCashCommand { get; }
+    public ICommand FullOnlineCommand { get; }
     public ICommand AddToCartCommand { get; }
     public ICommand IncrementItemCommand { get; }
     public ICommand DecrementItemCommand { get; }
@@ -277,17 +270,6 @@ public sealed class BillingViewModel : ViewModelBase
     {
         _cart.Clear();
         StatusMessage = "Cart cleared.";
-<<<<<<< HEAD
-        OnCartChanged();
-    }
-
-    public void CloseReceipt()
-    {
-        ShowReceipt = false;
-        CustomerName = string.Empty;
-        CustomerPhone = string.Empty;
-        StatusMessage = "Ready.";
-=======
         ResetTender();
         OnCartChanged();
     }
@@ -295,7 +277,7 @@ public sealed class BillingViewModel : ViewModelBase
     /// <summary>F4 — discard everything and start a fresh bill.</summary>
     public void NewBill()
     {
-        if (_cart.IsEmpty && !_receivedDirty)
+        if (_cart.IsEmpty && !_receivedDirty && !_onlineDirty)
         {
             FocusRequested?.Invoke();
             return;
@@ -364,8 +346,21 @@ public sealed class BillingViewModel : ViewModelBase
         ShowReceipt = false;
         CustomerPhone = string.Empty;
         StatusMessage = "Ready.";
+        ResetTender();
         FocusRequested?.Invoke();
->>>>>>> version-2
+    }
+
+    /// <summary>"FULL" button — accept the exact bill total as tendered.</summary>
+    public void FillExactCash()
+    {
+        ReceivedAmount = GrandTotal;
+        StatusMessage = "Exact cash taken.";
+    }
+
+    public void FillExactOnline()
+    {
+        OnlineAmount = GrandTotal;
+        StatusMessage = "Full amount on UPI/Card.";
     }
 
     public async Task CompleteSaleAsync()
@@ -375,16 +370,11 @@ public sealed class BillingViewModel : ViewModelBase
             return;
         }
 
-<<<<<<< HEAD
-        try
+        // A bill may not be printed unless an amount was actually entered
+        // into the active payment box (auto-suggestion alone does not count).
+        if (!ValidatePaymentEntered(out var validationMessage))
         {
-            var units = _cart.TotalUnits;
-            var split = new PaymentSplit(Cash, Card, Upi, Credit);
-=======
-        // Credit sales are khata — a customer must be on record.
-        if (SelectedPaymentMethod == "CREDIT" && string.IsNullOrWhiteSpace(CustomerPhone))
-        {
-            StatusMessage = "Credit sale needs a customer phone (khata).";
+            StatusMessage = validationMessage;
             return;
         }
 
@@ -392,19 +382,16 @@ public sealed class BillingViewModel : ViewModelBase
         {
             var units = _cart.TotalUnits;
             var total = _cart.GrandTotal;
+            var tendered = Tendered;
 
-            // Kirana flow: whatever the customer hands over goes to the chosen
-            // method; any shortfall lands on the khata (udhaar).
-            var paid = Math.Clamp(_receivedDirty ? ReceivedAmount : total, 0m, total);
-            var khata = total - paid;
+            // No khata: the bill is paid in full, by the chosen method only.
+            var paid = Math.Clamp(tendered, 0m, total);
             var split = SelectedPaymentMethod switch
             {
-                "UPI" => new PaymentSplit(0m, 0m, paid, khata),
-                "CARD" => new PaymentSplit(0m, paid, 0m, khata),
-                "CREDIT" => new PaymentSplit(0m, 0m, 0m, total),
-                _ => new PaymentSplit(paid, 0m, 0m, khata),
+                "UPI" => new PaymentSplit(0m, 0m, paid, 0m),
+                "CARD" => new PaymentSplit(0m, paid, 0m, 0m),
+                _ => new PaymentSplit(paid, 0m, 0m, 0m),
             };
->>>>>>> version-2
 
             var sale = await _billing.CompleteSaleAsync(
                 split,
@@ -414,18 +401,19 @@ public sealed class BillingViewModel : ViewModelBase
             LastBillNo = sale.BillNo;
             LastGrandTotal = sale.GrandTotal;
             LastUnits = units;
-            LastPaymentSummary = BuildPaymentSummary(split, sale.GrandTotal);
+
+            var summary = BuildPaymentSummary(split, sale.GrandTotal);
+            var change = tendered - total;
+            if (change > 0.005m)
+            {
+                summary += $"  •  Change ₹{change:0.00}";
+            }
+
+            LastPaymentSummary = summary;
             ShowReceipt = true;
 
-<<<<<<< HEAD
-            StatusMessage = $"Bill {sale.BillNo} completed: ₹{sale.GrandTotal:0.00}";
-            Cash = Card = Upi = Credit = 0m;
-=======
             StatusMessage = "Sale completed successfully";
-            _receivedAmount = 0m;
-            _receivedDirty = false;
-            OnPropertyChanged(nameof(ReceivedAmount));
->>>>>>> version-2
+            ResetTender();
             OnCartChanged();
         }
         catch (Exception ex)
@@ -434,13 +422,48 @@ public sealed class BillingViewModel : ViewModelBase
         }
     }
 
+    private bool ValidatePaymentEntered(out string message)
+    {
+        message = string.Empty;
+
+        if (Tendered <= 0.005m)
+        {
+            message = SelectedPaymentMethod switch
+            {
+                "CASH" => "Enter the cash received amount before printing (press . to jump here).",
+                "UPI" => "Enter the UPI amount before printing (press .. to jump here).",
+                "CARD" => "Enter the card amount before printing.",
+                _ => "Enter the payment amount before printing.",
+            };
+            PaymentEntryRequired?.Invoke(SelectedPaymentMethod);
+            return false;
+        }
+
+        // No khata — underpayment blocks the sale.
+        if (Tendered < GrandTotal - 0.005m)
+        {
+            message = $"Collected ₹{Tendered:0.00} is less than bill ₹{GrandTotal:0.00}.";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Raised so the view can focus the offending amount box.</summary>
+    public event Action<string>? PaymentEntryRequired;
+
     public void OnCartChanged()
     {
-        // Auto-fill the tender box until the cashier types a custom amount.
-        if (!_receivedDirty)
+        // Suggest exact totals in the boxes until the cashier types a custom amount.
+        if (!_receivedDirty && _receivedAmount != _cart.GrandTotal)
         {
             _receivedAmount = _cart.GrandTotal;
             OnPropertyChanged(nameof(ReceivedAmount));
+        }
+        if (!_onlineDirty && _onlineAmount != _cart.GrandTotal)
+        {
+            _onlineAmount = _cart.GrandTotal;
+            OnPropertyChanged(nameof(OnlineAmount));
         }
 
         OnPropertyChanged(nameof(ItemCount));
@@ -450,11 +473,8 @@ public sealed class BillingViewModel : ViewModelBase
         OnPropertyChanged(nameof(GrandTotal));
         OnPropertyChanged(nameof(Discount));
         OnPropertyChanged(nameof(TotalUnits));
-<<<<<<< HEAD
-=======
-        OnPropertyChanged(nameof(SettlementText));
+        OnPropertyChanged(nameof(RemainingText));
         OnPropertyChanged(nameof(HasShortfall));
->>>>>>> version-2
     }
 
     public async Task LoadSearchResultsAsync()
@@ -467,8 +487,6 @@ public sealed class BillingViewModel : ViewModelBase
         }
     }
 
-<<<<<<< HEAD
-=======
     public Task<List<Sale>> GetRecentSalesAsync() => _billing.GetRecentSalesAsync();
 
     /// <summary>F7 — reprint a saved bill's receipt.</summary>
@@ -485,10 +503,12 @@ public sealed class BillingViewModel : ViewModelBase
     {
         _receivedDirty = false;
         _receivedAmount = 0m;
+        _onlineDirty = false;
+        _onlineAmount = 0m;
         OnPropertyChanged(nameof(ReceivedAmount));
+        OnPropertyChanged(nameof(OnlineAmount));
     }
 
->>>>>>> version-2
     private static string BuildPaymentSummary(PaymentSplit split, decimal grandTotal)
     {
         var parts = new List<string>();
@@ -506,21 +526,6 @@ public sealed class BillingViewModel : ViewModelBase
         if (split.Upi > 0m)
         {
             parts.Add($"UPI ₹{split.Upi:0.00}");
-        }
-
-        if (split.Credit > 0m)
-        {
-<<<<<<< HEAD
-            parts.Add($"Credit ₹{split.Credit:0.00}");
-=======
-            parts.Add($"Udhaar ₹{split.Credit:0.00}");
->>>>>>> version-2
-        }
-
-        var change = split.TotalPaid - grandTotal;
-        if (change > 0.005m)
-        {
-            parts.Add($"Change ₹{change:0.00}");
         }
 
         return parts.Count == 0 ? "—" : string.Join("  •  ", parts);

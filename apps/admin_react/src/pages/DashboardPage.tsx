@@ -84,7 +84,7 @@ export const DashboardPage: React.FC = () => {
   const { data: inventoryRows } = useApi<InventoryReportRow[]>('/reports/inventory');
   const { data: recentSales } = useApi<Sale[]>('/sales?limit=15');
 
-  const [tab, setTab] = useState<'ALL' | 'CASH' | 'UPI' | 'CREDIT'>('ALL');
+  const [tab, setTab] = useState<'ALL' | 'CASH' | 'UPI'>('ALL');
 
   // KPI computations
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -192,7 +192,7 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', gap: 4, padding: '10px 12px 0' }}>
-          {(['ALL', 'CASH', 'UPI', 'CREDIT'] as const).map((t) => (
+          {(['ALL', 'CASH', 'UPI'] as const).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}

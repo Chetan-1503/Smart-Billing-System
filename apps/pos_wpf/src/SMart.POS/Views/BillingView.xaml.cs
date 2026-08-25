@@ -1,18 +1,12 @@
-<<<<<<< HEAD
-=======
 using System.Globalization;
->>>>>>> version-2
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
-<<<<<<< HEAD
-=======
 using System.Windows.Threading;
 using SMart.POS.Domain.Entities;
 using SMart.POS.Infrastructure;
->>>>>>> version-2
 using SMart.POS.Theming;
 using SMart.POS.ViewModels;
 
@@ -24,23 +18,44 @@ public partial class BillingView : UserControl
     private readonly AuthService? _auth;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
 
+    /// <summary>Gives a lone "." a moment to become ".." before jumping to Cash.</summary>
+    private readonly DispatcherTimer _dotTimer =
+        new() { Interval = TimeSpan.FromMilliseconds(350) };
+
     public BillingView()
     {
         InitializeComponent();
-        DataContextChanged += (_, _) => _vm = DataContext as BillingViewModel;
+        DataContextChanged += (_, _) =>
+        {
+            if (_vm is not null)
+            {
+                _vm.PaymentEntryRequired -= Vm_PaymentEntryRequired;
+            }
+
+            _vm = DataContext as BillingViewModel;
+            if (_vm is not null)
+            {
+                _vm.PaymentEntryRequired += Vm_PaymentEntryRequired;
+            }
+        };
         Loaded += (_, _) =>
         {
             UpdateThemeToggle();
             BuildAccentSwatches();
-<<<<<<< HEAD
-        };
-=======
             UpdateClock(null, null!);
             FocusSearch();
         };
         _clock.Tick += UpdateClock;
         _clock.Start();
->>>>>>> version-2
+        _dotTimer.Tick += (_, _) =>
+        {
+            _dotTimer.Stop();
+            if (SearchBox.Text == ".")
+            {
+                SearchBox.Clear();
+                JumpToCashPayment();
+            }
+        };
     }
 
     public BillingView(AuthService auth, BillingViewModel vm) : this()
@@ -61,6 +76,70 @@ public partial class BillingView : UserControl
     private void UpdateClock(object? sender, EventArgs e) =>
         HeaderClock.Text = DateTime.Now.ToString("ddd, dd MMM yyyy  ·  HH:mm:ss");
 
+    // ── "." / ".." payment jumps ─────────────────────────────────────────────
+    //
+    //   .   → cash received box
+    //   ..  → online (UPI / card) amount box
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var text = SearchBox.Text;
+        if (text == "..")
+        {
+            _dotTimer.Stop();
+            SearchBox.Clear();
+            JumpToOnlinePayment();
+        }
+        else if (text == ".")
+        {
+            // Wait briefly: the cashier may be typing a second dot.
+            _dotTimer.Stop();
+            _dotTimer.Start();
+        }
+        else
+        {
+            _dotTimer.Stop();
+        }
+    }
+
+    public void JumpToCashPayment()
+    {
+        if (_vm is not null && _vm.SelectedPaymentMethod != "CASH")
+        {
+            _vm.SelectedPaymentMethod = "CASH";
+        }
+
+        FocusAmountBox(CashAmountBox);
+    }
+
+    public void JumpToOnlinePayment()
+    {
+        if (_vm is not null && _vm.SelectedPaymentMethod is not ("UPI" or "CARD"))
+        {
+            _vm.SelectedPaymentMethod = "UPI";
+        }
+
+        FocusAmountBox(OnlineAmountBox);
+    }
+
+    private void Vm_PaymentEntryRequired(string method)
+    {
+        if (method == "CASH")
+        {
+            JumpToCashPayment();
+        }
+        else
+        {
+            JumpToOnlinePayment();
+        }
+    }
+
+    private static void FocusAmountBox(System.Windows.Controls.TextBox box)
+    {
+        box.Focus();
+        box.SelectAll();
+    }
+
     // ── Search / header actions ──────────────────────────────────────────────
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
@@ -71,8 +150,6 @@ public partial class BillingView : UserControl
         }
     }
 
-<<<<<<< HEAD
-=======
     private void NewBill_Click(object sender, RoutedEventArgs e) => _vm?.NewBill();
 
     private void HoldBill_Click(object sender, RoutedEventArgs e) => _vm?.HoldBill();
@@ -224,7 +301,6 @@ public partial class BillingView : UserControl
 
     // ── Theme ────────────────────────────────────────────────────────────────
 
->>>>>>> version-2
     private void ThemeToggle_Click(object sender, RoutedEventArgs e)
     {
         ThemeService.ToggleMode();
@@ -275,8 +351,6 @@ public partial class BillingView : UserControl
         }
     }
 }
-<<<<<<< HEAD
-=======
 
 /// <summary>DataGrid AlternationIndex → human 1-based row number.</summary>
 public sealed class PlusOneConverter : IValueConverter
@@ -287,4 +361,3 @@ public sealed class PlusOneConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 }
->>>>>>> version-2

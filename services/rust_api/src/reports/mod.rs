@@ -16,6 +16,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/reports/sales", get(sales_report))
         .route("/reports/inventory", get(inventory_report))
+        .route("/reports/expiry", get(expiry_report))
         .route("/reports/profit", get(profit_report))
 }
 
@@ -97,6 +98,54 @@ pub async fn inventory_report(
         ORDER BY stock_quantity ASC
         "#,
     )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ExpiryQuery {
+    /// Alert window in days (default 10 — alert before expiry).
+    pub days: Option<i32>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct ExpiryRow {
+    pub product_id: uuid::Uuid,
+    pub name: String,
+    pub sku: String,
+    pub batch_no: String,
+    pub expiry_date: chrono::NaiveDate,
+    pub quantity_on_hand: i32,
+    pub mrp: f64,
+    /// Negative = already expired.
+    pub days_left: i32,
+}
+
+/// Batches expiring within `days` (default 10) — includes already-expired stock.
+pub async fn expiry_report(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ExpiryQuery>,
+) -> Result<Json<ApiResponse<Vec<ExpiryRow>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let window = params.days.unwrap_or(10).clamp(0, 365);
+
+    let rows = sqlx::query_as::<_, ExpiryRow>(
+        r#"
+        SELECT p.id AS product_id, p.name, p.sku, b.batch_no, b.expiry_date,
+               b.quantity_on_hand, b.mrp,
+               (b.expiry_date - CURRENT_DATE)::int AS days_left
+        FROM inventory_batches b
+        JOIN products p ON p.id = b.product_id
+        WHERE b.expiry_date IS NOT NULL
+          AND b.quantity_on_hand > 0
+          AND b.expiry_date <= CURRENT_DATE + ($1::int)
+        ORDER BY b.expiry_date ASC
+        LIMIT 200
+        "#,
+    )
+    .bind(window)
     .fetch_all(pool)
     .await?;
 

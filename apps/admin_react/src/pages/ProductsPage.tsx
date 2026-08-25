@@ -5,6 +5,7 @@ import type { Product, CreateProductRequest, UpdateProductRequest, ProductHistor
 import { Badge, ErrorBanner, Modal, PageHeader, formatMoney } from '../components/ui';
 import { Plus, Pencil, History, Download } from 'lucide-react';
 import { downloadCsv } from '../utils/csv';
+import { BarcodeDesignerModal } from '../components/BarcodeDesigner';
 
 interface ProductFormState {
   sku: string;
@@ -41,6 +42,7 @@ export const ProductsPage: React.FC = () => {
   const [history, setHistory] = useState<ProductHistory | null>(null);
   const [historyError, setHistoryError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
 
   const openHistory = async (p: Product) => {
     setHistoryFor(p);
@@ -187,6 +189,14 @@ export const ProductsPage: React.FC = () => {
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="btn btn-secondary"
+                          style={{ padding: '4px 10px' }}
+                          title="Design & print barcode"
+                          onClick={() => setBarcodeProduct(p)}
+                        >
+                          🏷
+                        </button>
                         <button
                           className="btn btn-secondary"
                           style={{ padding: '4px 10px' }}
@@ -345,6 +355,10 @@ export const ProductsPage: React.FC = () => {
             </div>
           )}
         </Modal>
+      )}
+
+      {barcodeProduct && (
+        <BarcodeDesignerModal product={barcodeProduct} onClose={() => setBarcodeProduct(null)} />
       )}
     </div>
   );

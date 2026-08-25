@@ -444,6 +444,17 @@ export interface InventoryReportRow {
   stock_status: string;
 }
 
+export interface ExpiryReportRow {
+  product_id: string;
+  name: string;
+  sku: string;
+  batch_no: string;
+  expiry_date: string;
+  quantity_on_hand: number;
+  mrp: number;
+  days_left: number;
+}
+
 export interface ProfitReportRow {
   period: string;
   gross_revenue: number;

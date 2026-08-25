@@ -1,16 +1,7 @@
 <UserControl x:Class="SMart.POS.Views.LoginView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-<<<<<<< HEAD
-    <Grid Background="{DynamicResource LoginBgGradient}">
-        <Ellipse Width="600" Height="600" Margin="-180,-260,0,0"
-                 Fill="{DynamicResource GlowA}" IsHitTestVisible="False" />
-        <Ellipse Width="700" Height="700" Margin="0,0,-260,-320"
-                 Fill="{DynamicResource GlowB}" IsHitTestVisible="False" />
-
-=======
     <Grid Background="{DynamicResource BgBase}">
->>>>>>> version-2
         <Button x:Name="ThemeToggle"
                 Style="{StaticResource IconToggle}"
                 HorizontalAlignment="Right"
@@ -19,25 +10,6 @@
                 ToolTip="Switch dark / light mode"
                 Click="ThemeToggle_Click" />
 
-<<<<<<< HEAD
-        <Border Width="400"
-                Padding="36,32"
-                Background="{DynamicResource PanelGlass}"
-                BorderBrush="{DynamicResource BorderMedium}"
-                BorderThickness="1"
-                CornerRadius="16"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="40" ShadowDepth="0" Opacity="0.45" Color="#001A26" />
-            </Border.Effect>
-            <StackPanel>
-                <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Margin="0,0,0,2">
-                    <Border Width="34" Height="34" CornerRadius="9"
-                            Background="{DynamicResource AccentGradient}"
-                            VerticalAlignment="Center">
-                        <TextBlock Text="S" FontSize="19" FontWeight="Bold"
-=======
         <Border Width="396"
                 Padding="38,34"
                 Background="{DynamicResource Surface}"
@@ -56,42 +28,19 @@
                             Background="{DynamicResource AccentPrimary}"
                             VerticalAlignment="Center">
                         <TextBlock Text="S" FontSize="20" FontWeight="Bold"
->>>>>>> version-2
                                    Foreground="{DynamicResource OnAccent}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock Text="S-Mart POS"
-<<<<<<< HEAD
-                               FontSize="26"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimary}"
-                               Margin="10,0,0,0"
-=======
                                FontSize="25"
                                FontWeight="Bold"
                                Foreground="{DynamicResource TextPrimary}"
                                Margin="11,0,0,0"
->>>>>>> version-2
                                VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Text="Sign in to continue"
                            FontSize="13"
                            Foreground="{DynamicResource TextSecondary}"
-<<<<<<< HEAD
-                           Margin="0,6,0,28"
-                           HorizontalAlignment="Center" />
-
-                <TextBlock Text="USERNAME" Style="{StaticResource FieldLabel}" />
-                <TextBox x:Name="UsernameBox"
-                         Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}"
-                         Style="{StaticResource DarkTextBox}"
-                         FontSize="15" />
-
-                <TextBlock Text="PASSWORD" Style="{StaticResource FieldLabel}" Margin="0,16,0,4" />
-                <PasswordBox x:Name="PasswordBox"
-                             Style="{StaticResource DarkPasswordBox}"
-                             KeyDown="PasswordBox_KeyDown" />
-=======
                            Margin="0,7,0,26"
                            HorizontalAlignment="Center" />
 
@@ -148,7 +97,6 @@
                           FontSize="12.5"
                           Foreground="{DynamicResource TextSecondary}"
                           Margin="2,14,0,0" />
->>>>>>> version-2
 
                 <TextBlock Text="{Binding Message}"
                            Foreground="{DynamicResource Danger}"
@@ -156,21 +104,6 @@
                            Margin="0,14,0,0"
                            TextWrapping="Wrap" />
 
-<<<<<<< HEAD
-                <Button Content="Sign In"
-                        Style="{StaticResource BtnPrimary}"
-                        FontSize="15"
-                        Padding="0,12"
-                        Margin="0,22,0,0"
-                        Click="SignIn_Click" />
-
-                <TextBlock Text="Scan your barcode gun anywhere on this screen to start billing."
-                           FontSize="11"
-                           Foreground="{DynamicResource TextMuted}"
-                           TextAlignment="Center"
-                           TextWrapping="Wrap"
-                           Margin="0,24,0,0" />
-=======
                 <Button Content="SIGN IN"
                         Style="{StaticResource BtnPrimary}"
                         FontSize="15"
@@ -184,7 +117,6 @@
                            Foreground="{DynamicResource TextMuted}"
                            TextAlignment="Center"
                            Margin="0,22,0,0" />
->>>>>>> version-2
             </StackPanel>
         </Border>
     </Grid>

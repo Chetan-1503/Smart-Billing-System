@@ -29,8 +29,6 @@ public partial class LoginView : UserControl
         }
     }
 
-<<<<<<< HEAD
-=======
     private void RevealToggle_Click(object sender, RoutedEventArgs e)
     {
         var revealing = RevealToggle.IsChecked == true;
@@ -60,7 +58,6 @@ public partial class LoginView : UserControl
         }
     }
 
->>>>>>> version-2
     private void PasswordBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

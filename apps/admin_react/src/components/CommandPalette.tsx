@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Search, Package, Settings, BookOpen, LayoutDashboard, ShoppingCart,
+  Search, Package, Settings, BookOpen, LayoutDashboard, ShoppingCart, Zap,
   Boxes, Truck, Receipt, Users, TrendingUp, LineChart, UserCog, Activity,
   DatabaseBackup, Moon, Sun, LogOut, CornerDownLeft,
 } from 'lucide-react';
@@ -28,6 +28,7 @@ const GROUP_ORDER = [
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/pos', label: 'POS Billing', icon: Zap },
   { to: '/sales', label: 'Sales', icon: ShoppingCart },
   { to: '/products', label: 'Products', icon: Package },
   { to: '/inventory', label: 'Inventory', icon: Boxes },

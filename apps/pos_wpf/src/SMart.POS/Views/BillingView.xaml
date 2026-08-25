@@ -1,32 +1,11 @@
 <UserControl x:Class="SMart.POS.Views.BillingView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-<<<<<<< HEAD
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis" />
-=======
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:SMart.POS.Views">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <views:PlusOneConverter x:Key="PlusOne" />
->>>>>>> version-2
 
-        <Style x:Key="TileContainer" TargetType="ListBoxItem">
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ListBoxItem">
-                        <ContentPresenter />
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-<<<<<<< HEAD
-        <Style x:Key="TotalRow" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-            <Setter Property="FontSize" Value="13" />
-=======
         <!-- Payment chips -->
         <Style x:Key="PaymentChip" TargetType="ListBoxItem">
             <Setter Property="Template">
@@ -144,384 +123,16 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
->>>>>>> version-2
         </Style>
     </UserControl.Resources>
 
     <Grid Background="{DynamicResource BgBase}">
         <Grid.RowDefinitions>
-<<<<<<< HEAD
-=======
             <RowDefinition Height="Auto" />
->>>>>>> version-2
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-<<<<<<< HEAD
-        <!-- ═══ Main three-column workspace ═══ -->
-        <Grid Margin="14,14,14,6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.35*" MinWidth="380" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="1.15*" MinWidth="340" />
-                <ColumnDefinition Width="16" />
-                <ColumnDefinition Width="330" MinWidth="310" />
-            </Grid.ColumnDefinitions>
-
-            <!-- ── Left: product catalog ── -->
-            <Border Style="{StaticResource Card}" Padding="14">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <DockPanel>
-                        <Border DockPanel.Dock="Right"
-                                Background="{DynamicResource AccentTint}" CornerRadius="5"
-                                Padding="8,3" VerticalAlignment="Center">
-                            <TextBlock FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{DynamicResource AccentPrimary}"
-                                       Text="{Binding SearchResults.Count, StringFormat={}{0} PRODUCTS, FallbackValue=0 PRODUCTS}" />
-                        </Border>
-                        <StackPanel Orientation="Horizontal">
-                            <Rectangle Width="4" Height="16" Fill="{DynamicResource AccentPrimary}"
-                                       RadiusX="2" RadiusY="2" VerticalAlignment="Center" />
-                            <TextBlock Text="PRODUCTS" Style="{StaticResource SectionHeader}"
-                                       Margin="8,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </DockPanel>
-
-                    <TextBox Grid.Row="1" x:Name="SearchBox"
-                             Style="{StaticResource SearchBoxStyle}"
-                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             KeyDown="SearchBox_KeyDown"
-                             Margin="0,12,0,0" />
-
-                    <TextBlock Grid.Row="2"
-                               Text="Scan a barcode or type a name / SKU — press Enter to add the best match"
-                               FontSize="11"
-                               Foreground="{DynamicResource TextMuted}"
-                               Margin="2,6,0,10" />
-
-                    <ListBox Grid.Row="3"
-                             ItemsSource="{Binding SearchResults}"
-                             ItemContainerStyle="{StaticResource TileContainer}"
-                             Background="Transparent"
-                             BorderThickness="0"
-                             Padding="0"
-                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             VirtualizingPanel.ScrollUnit="Pixel">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <WrapPanel />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Button Style="{StaticResource ProductTile}"
-                                        Command="{Binding DataContext.AddItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                        CommandParameter="{Binding}" />
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Grid>
-            </Border>
-
-            <!-- ── Middle: cart ── -->
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="14">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right"
-                                Content="Clear"
-                                Style="{StaticResource BtnDangerGhost}"
-                                FontSize="12"
-                                Padding="12,5"
-                                Command="{Binding ClearCartCommand}" />
-                        <StackPanel Orientation="Horizontal">
-                            <Rectangle Width="4" Height="16" Fill="{DynamicResource AccentSecondary}"
-                                       RadiusX="2" RadiusY="2" VerticalAlignment="Center" />
-                            <TextBlock Text="CART" Style="{StaticResource SectionHeader}"
-                                       Margin="8,0,0,0" VerticalAlignment="Center" />
-                            <Border Background="{DynamicResource AccentTintAlt}" CornerRadius="5" Padding="8,3"
-                                    Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource AccentSecondary}"
-                                           Text="{Binding TotalUnits, StringFormat={}{0} units}" />
-                            </Border>
-                        </StackPanel>
-                    </DockPanel>
-
-                    <Grid Grid.Row="1" Margin="0,12,0,0">
-                        <DataGrid ItemsSource="{Binding Items}" RowHeight="46" FontSize="13">
-                            <DataGrid.Columns>
-                                <DataGridTemplateColumn Header="ITEM" Width="*">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding Product.Name}"
-                                                           FontWeight="SemiBold"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           Foreground="{DynamicResource TextPrimary}" />
-                                                <TextBlock Text="{Binding Product.Sku}"
-                                                           FontSize="11" FontFamily="Consolas"
-                                                           Foreground="{DynamicResource TextMuted}" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-
-                                <DataGridTemplateColumn Header="QTY" Width="118">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <StackPanel Orientation="Horizontal">
-                                                <Button Content="−"
-                                                        Style="{StaticResource BtnRowAction}"
-                                                        Command="{Binding DataContext.DecrementItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding}" />
-                                                <TextBlock Text="{Binding Quantity}"
-                                                           Width="34"
-                                                           TextAlignment="Center"
-                                                           FontWeight="Bold"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource TextPrimary}" />
-                                                <Button Content="+"
-                                                        Style="{StaticResource BtnRowAction}"
-                                                        Command="{Binding DataContext.IncrementItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                        CommandParameter="{Binding}" />
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-
-                                <DataGridTemplateColumn Header="TOTAL" Width="86">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding LineTotal, StringFormat=₹{0:0.00}}"
-                                                       HorizontalAlignment="Right"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource AccentPrimary}" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-
-                                <DataGridTemplateColumn Width="42">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Button Content="✕"
-                                                    Style="{StaticResource BtnRowAction}"
-                                                    Foreground="{DynamicResource Danger}"
-                                                    Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
-
-                        <Border x:Name="EmptyCartHint"
-                                CornerRadius="10"
-                                Padding="24"
-                                HorizontalAlignment="Center"
-                                VerticalAlignment="Center">
-                            <StackPanel>
-                                <TextBlock Text="🛒" FontSize="26" HorizontalAlignment="Center" />
-                                <TextBlock Text="Cart is empty"
-                                           FontSize="14"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextSecondary}"
-                                           HorizontalAlignment="Center"
-                                           Margin="0,8,0,0" />
-                                <TextBlock Text="Scan a barcode or click a product tile"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource TextMuted}"
-                                           HorizontalAlignment="Center"
-                                           Margin="0,2,0,0" />
-                            </StackPanel>
-                            <Border.Style>
-                                <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Items.Count}" Value="0">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                        </Border>
-                    </Grid>
-                </Grid>
-            </Border>
-
-            <!-- ── Right: summary & payment ── -->
-            <Border Grid.Column="4" Style="{StaticResource Card}" Padding="18">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Text="SALE SUMMARY" Style="{StaticResource SectionHeader}" />
-
-                    <StackPanel Grid.Row="1" Margin="0,14,0,0">
-                        <TextBlock Text="CUSTOMER (OPTIONAL)" Style="{StaticResource FieldLabel}" />
-                        <TextBox Text="{Binding CustomerName, UpdateSourceTrigger=PropertyChanged}"
-                                 Style="{StaticResource DarkTextBox}"
-                                 FontSize="13" />
-                        <TextBox Text="{Binding CustomerPhone, UpdateSourceTrigger=PropertyChanged}"
-                                 Style="{StaticResource DarkTextBox}"
-                                 FontSize="13"
-                                 Margin="0,8,0,0" />
-                    </StackPanel>
-
-                    <Border Grid.Row="2"
-                            Background="{DynamicResource Surface}"
-                            BorderBrush="{DynamicResource BorderLight}"
-                            BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="14,12"
-                            Margin="0,14,0,0">
-                        <StackPanel>
-                            <Grid>
-                                <TextBlock Text="Discount" Style="{StaticResource TotalRow}" />
-                                <TextBlock Text="{Binding Discount, StringFormat=−₹{0:0.00}, FallbackValue=−₹0.00}"
-                                           Style="{StaticResource TotalRow}"
-                                           HorizontalAlignment="Right" />
-                            </Grid>
-                            <Grid Margin="0,5,0,0">
-                                <TextBlock Text="CGST" Style="{StaticResource TotalRow}" />
-                                <TextBlock Text="{Binding Cgst, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                           Style="{StaticResource TotalRow}"
-                                           HorizontalAlignment="Right" />
-                            </Grid>
-                            <Grid Margin="0,5,0,0">
-                                <TextBlock Text="SGST" Style="{StaticResource TotalRow}" />
-                                <TextBlock Text="{Binding Sgst, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                           Style="{StaticResource TotalRow}"
-                                           HorizontalAlignment="Right" />
-                            </Grid>
-                            <Separator Background="{DynamicResource BorderMedium}" Height="1" Margin="0,10,0,10" />
-                            <Grid>
-                                <TextBlock Text="TOTAL (incl. GST)"
-                                           FontSize="13"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextSecondary}" />
-                                <TextBlock Text="{Binding GrandTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                           FontSize="24"
-                                           FontWeight="Bold"
-                                           Foreground="{DynamicResource AccentPrimary}"
-                                           HorizontalAlignment="Right" />
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <StackPanel Grid.Row="4">
-                        <TextBlock Text="PAYMENT" Style="{StaticResource FieldLabel}" Margin="0,0,0,6" />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="8" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="8" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <TextBox Text="{Binding Cash, UpdateSourceTrigger=PropertyChanged}"
-                                     Style="{StaticResource DarkTextBox}" FontSize="13"
-                                     ToolTip="Cash" />
-                            <TextBox Grid.Column="2"
-                                     Text="{Binding Card, UpdateSourceTrigger=PropertyChanged}"
-                                     Style="{StaticResource DarkTextBox}" FontSize="13"
-                                     ToolTip="Card" />
-                            <TextBox Grid.Row="2"
-                                     Text="{Binding Upi, UpdateSourceTrigger=PropertyChanged}"
-                                     Style="{StaticResource DarkTextBox}" FontSize="13"
-                                     ToolTip="UPI" />
-                            <TextBox Grid.Row="2" Grid.Column="2"
-                                     Text="{Binding Credit, UpdateSourceTrigger=PropertyChanged}"
-                                     Style="{StaticResource DarkTextBox}" FontSize="13"
-                                     ToolTip="Credit" />
-                        </Grid>
-
-                        <Button Content="COMPLETE SALE"
-                                Style="{StaticResource BtnPrimary}"
-                                FontSize="16"
-                                Padding="0,14"
-                                Margin="0,14,0,0"
-                                Command="{Binding CompleteSaleCommand}" />
-                        <TextBlock Text="Press F9 to complete · Enter adds scanned item"
-                                   FontSize="11"
-                                   Foreground="{DynamicResource TextMuted}"
-                                   HorizontalAlignment="Center"
-                                   Margin="0,8,0,0" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-        </Grid>
-
-        <!-- ── Status footer ── -->
-        <Border Grid.Row="1"
-                Background="{DynamicResource Surface}"
-                BorderBrush="{DynamicResource BorderLight}"
-                BorderThickness="0,1,0,0"
-                Padding="18,7">
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="ThemeToggle"
-                            Style="{StaticResource IconToggle}"
-                            Click="ThemeToggle_Click"
-                            ToolTip="Switch dark / light mode" />
-                    <Button x:Name="AccentButton"
-                            Content="🎨"
-                            Style="{StaticResource IconToggle}"
-                            Margin="8,0,0,0"
-                            Click="AccentButton_Click"
-                            ToolTip="Accent color" />
-                    <Popup x:Name="AccentPopup"
-                           PlacementTarget="{Binding ElementName=AccentButton}"
-                           Placement="Top"
-                           StaysOpen="False"
-                           AllowsTransparency="True"
-                           PopupAnimation="Fade">
-                        <Border Background="{DynamicResource Surface}"
-                                BorderBrush="{DynamicResource BorderMedium}"
-                                BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="12"
-                                Margin="8">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="ACCENT"
-                                           FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextMuted}"
-                                           VerticalAlignment="Center"
-                                           Margin="0,0,10,0" />
-                                <StackPanel x:Name="AccentSwatchPanel" Orientation="Horizontal" />
-                            </StackPanel>
-                        </Border>
-                    </Popup>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="8" Height="8"
-                             Fill="{DynamicResource Success}"
-                             VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding StatusMessage}"
-                               FontSize="12"
-                               Foreground="{DynamicResource TextSecondary}"
-                               Margin="8,0,0,0" />
-=======
         <!-- ═══ POS header ═══ -->
         <Border Background="{DynamicResource Surface}"
                 BorderBrush="{DynamicResource BorderMedium}"
@@ -562,401 +173,399 @@
                     <TextBlock x:Name="HeaderClock" FontSize="12.5"
                                Foreground="{DynamicResource TextSecondary}"
                                VerticalAlignment="Center" Margin="22,0,0,0" />
->>>>>>> version-2
                 </StackPanel>
             </DockPanel>
         </Border>
 
-<<<<<<< HEAD
-        <!-- ═══ Receipt overlay ═══ -->
-        <Grid Grid.RowSpan="2"
-              Visibility="{Binding ShowReceipt, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
-            <Border Background="{DynamicResource OverlayBackdrop}" />
-=======
         <!-- ═══ Body: billing workspace ═══ -->
         <Grid Grid.Row="1">
-            <!-- ── BILLING WORKSPACE ── -->
             <Grid x:Name="BillingPage" Margin="14,14,14,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="520" />
-                        <ColumnDefinition Width="16" />
-                        <ColumnDefinition Width="380" MinWidth="350" />
-                    </Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MinWidth="520" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="380" MinWidth="350" />
+                </Grid.ColumnDefinitions>
 
-                    <!-- Cart -->
-                    <Border Style="{StaticResource Card}" Padding="14">
+                <!-- Cart -->
+                <Border Style="{StaticResource Card}" Padding="14">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
                         <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="10" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="SearchBox"
-                                         Style="{StaticResource SearchBoxStyle}"
-                                         FontSize="15"
-                                         Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                         KeyDown="SearchBox_KeyDown"
-                                         Tag="Scan barcode or enter item name / code" />
-                                <Button Grid.Column="2"
-                                        Content="ADD ITEM"
-                                        Style="{StaticResource BtnPrimary}"
-                                        FontWeight="Bold"
-                                        Padding="20,0"
-                                        Command="{Binding AddItemCommand}" />
-                            </Grid>
-
-                            <Grid Grid.Row="1" Margin="0,12,0,0">
-                                <DataGrid ItemsSource="{Binding Items}"
-                                          RowHeight="42"
-                                          FontSize="12.5"
-                                          HeadersVisibility="Column"
-                                          AlternationCount="1000">
-                                    <DataGrid.RowStyle>
-                                        <Style TargetType="DataGridRow">
-                                            <Setter Property="Background" Value="{DynamicResource Surface}" />
-                                            <Style.Triggers>
-                                                <Trigger Property="ItemsControl.AlternationIndex" Value="1">
-                                                    <Setter Property="Background" Value="{DynamicResource BgBase}" />
-                                                </Trigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </DataGrid.RowStyle>
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Header="#" Width="44">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Path=(ItemsControl.AlternationIndex), Converter={StaticResource PlusOne}}"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource TextMuted}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="ITEM NAME" Width="*">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Product.Name}"
-                                                               FontWeight="SemiBold"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               Foreground="{DynamicResource TextPrimary}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="SKU / CODE" Width="110">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Product.Sku}"
-                                                               FontFamily="Consolas" FontSize="11.5"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource TextSecondary}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="QTY" Width="86">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBox Style="{StaticResource CellBox}"
-                                                             Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="UNIT" Width="56">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="Pcs"
-                                                               HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource TextMuted}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="PRICE" Width="80">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Product.SellingPrice, StringFormat=₹{0:0.00}}"
-                                                               HorizontalAlignment="Right"
-                                                               VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource TextPrimary}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="DISC %" Width="76">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBox Style="{StaticResource CellBox}"
-                                                             Text="{Binding DiscountPercent, UpdateSourceTrigger=PropertyChanged, StringFormat=\{0:0.##\}}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="AMOUNT" Width="90">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding LineTotal, StringFormat=₹{0:0.00}}"
-                                                               HorizontalAlignment="Right"
-                                                               VerticalAlignment="Center"
-                                                               FontWeight="Bold"
-                                                               Foreground="{DynamicResource AccentPrimary}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Width="48">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Button Content="✕"
-                                                            Style="{StaticResource BtnRowAction}"
-                                                            Foreground="{DynamicResource Danger}"
-                                                            Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                            CommandParameter="{Binding}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-
-                                <!-- Empty state -->
-                                <Border x:Name="EmptyCartHint"
-                                        CornerRadius="8"
-                                        Padding="24"
-                                        HorizontalAlignment="Center"
-                                        VerticalAlignment="Center">
-                                    <StackPanel>
-                                        <TextBlock Text="🧺" FontSize="30" HorizontalAlignment="Center" />
-                                        <TextBlock Text="Thela khaali hai"
-                                                   FontSize="15"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextSecondary}"
-                                                   HorizontalAlignment="Center"
-                                                   Margin="0,10,0,0" />
-                                        <TextBlock Text="Scan karo ya item search karo"
-                                                   FontSize="12.5"
-                                                   Foreground="{DynamicResource TextMuted}"
-                                                   HorizontalAlignment="Center"
-                                                   Margin="0,3,0,0" />
-                                    </StackPanel>
-                                    <Border.Style>
-                                        <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Items.Count}" Value="0">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Border.Style>
-                                </Border>
-                            </Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="SearchBox"
+                                     Style="{StaticResource SearchBoxStyle}"
+                                     FontSize="15"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     KeyDown="SearchBox_KeyDown"
+                                     TextChanged="SearchBox_TextChanged"
+                                     Tag="Scan barcode or enter item name / code   (. = cash · .. = online)" />
+                            <Button Grid.Column="2"
+                                    Content="ADD ITEM"
+                                    Style="{StaticResource BtnPrimary}"
+                                    FontWeight="Bold"
+                                    Padding="20,0"
+                                    Command="{Binding AddItemCommand}" />
                         </Grid>
-                    </Border>
 
-                    <!-- Bill summary -->
-                    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
+                        <Grid Grid.Row="1" Margin="0,12,0,0">
+                            <DataGrid ItemsSource="{Binding Items}"
+                                      RowHeight="42"
+                                      FontSize="12.5"
+                                      HeadersVisibility="Column"
+                                      AlternationCount="1000">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Setter Property="Background" Value="{DynamicResource Surface}" />
+                                        <Style.Triggers>
+                                            <Trigger Property="ItemsControl.AlternationIndex" Value="1">
+                                                <Setter Property="Background" Value="{DynamicResource BgBase}" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTemplateColumn Header="#" Width="44">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Path=(ItemsControl.AlternationIndex), Converter={StaticResource PlusOne}}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextMuted}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
 
-                            <TextBlock Text="BILL SUMMARY" Style="{StaticResource SectionHeader}" />
+                                    <DataGridTemplateColumn Header="ITEM NAME" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Product.Name}"
+                                                           FontWeight="SemiBold"
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource TextPrimary}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
 
-                            <!-- Totals -->
-                            <StackPanel Grid.Row="1" Margin="0,12,0,0">
-                                <Grid>
-                                    <TextBlock Text="Items" Style="{StaticResource SummaryRow}" />
-                                    <TextBlock Text="{Binding ItemCount, FallbackValue=0}"
-                                               Style="{StaticResource SummaryRow}"
+                                    <DataGridTemplateColumn Header="SKU / CODE" Width="110">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Product.Sku}"
+                                                           FontFamily="Consolas" FontSize="11.5"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSecondary}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="QTY" Width="86">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBox Style="{StaticResource CellBox}"
+                                                         Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="UNIT" Width="56">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="Pcs"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextMuted}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="PRICE" Width="80">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Product.SellingPrice, StringFormat=₹{0:0.00}}"
+                                                           HorizontalAlignment="Right"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextPrimary}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="DISC %" Width="76">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBox Style="{StaticResource CellBox}"
+                                                         Text="{Binding DiscountPercent, UpdateSourceTrigger=PropertyChanged, StringFormat=\{0:0.##\}}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Header="AMOUNT" Width="90">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding LineTotal, StringFormat=₹{0:0.00}}"
+                                                           HorizontalAlignment="Right"
+                                                           VerticalAlignment="Center"
+                                                           FontWeight="Bold"
+                                                           Foreground="{DynamicResource AccentPrimary}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+
+                                    <DataGridTemplateColumn Width="48">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="✕"
+                                                        Style="{StaticResource BtnRowAction}"
+                                                        Foreground="{DynamicResource Danger}"
+                                                        Command="{Binding DataContext.RemoveItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <!-- Empty state -->
+                            <Border x:Name="EmptyCartHint"
+                                    CornerRadius="8"
+                                    Padding="24"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center">
+                                <StackPanel>
+                                    <TextBlock Text="🧺" FontSize="30" HorizontalAlignment="Center" />
+                                    <TextBlock Text="Thela khaali hai"
+                                               FontSize="15"
                                                FontWeight="SemiBold"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Grid Margin="0,5,0,0">
-                                    <TextBlock Text="Subtotal" Style="{StaticResource SummaryRow}" />
-                                    <TextBlock Text="{Binding Subtotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                               Style="{StaticResource SummaryRow}"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Grid Margin="0,5,0,0">
-                                    <TextBlock Text="Discount" Style="{StaticResource SummaryRow}" />
-                                    <TextBlock Text="{Binding Discount, StringFormat=−₹{0:0.00}, FallbackValue=−₹0.00}"
-                                               Style="{StaticResource SummaryRow}"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Grid Margin="0,5,0,0">
-                                    <TextBlock Text="Tax / GST" Style="{StaticResource SummaryRow}" />
-                                    <TextBlock Text="{Binding GstTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                               Style="{StaticResource SummaryRow}"
-                                               HorizontalAlignment="Right" />
-                                </Grid>
-                                <Separator Background="{DynamicResource BorderMedium}" Height="1" Margin="0,10,0,10" />
+                                               Foreground="{DynamicResource TextSecondary}"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,10,0,0" />
+                                    <TextBlock Text="Scan karo ya item search karo"
+                                               FontSize="12.5"
+                                               Foreground="{DynamicResource TextMuted}"
+                                               HorizontalAlignment="Center"
+                                               Margin="0,3,0,0" />
+                                </StackPanel>
+                                <Border.Style>
+                                    <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Items.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <!-- Bill summary -->
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Text="BILL SUMMARY" Style="{StaticResource SectionHeader}" />
+
+                        <!-- Totals -->
+                        <StackPanel Grid.Row="1" Margin="0,12,0,0">
+                            <Grid>
+                                <TextBlock Text="Items" Style="{StaticResource SummaryRow}" />
+                                <TextBlock Text="{Binding ItemCount, FallbackValue=0}"
+                                           Style="{StaticResource SummaryRow}"
+                                           FontWeight="SemiBold"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                            <Grid Margin="0,5,0,0">
+                                <TextBlock Text="Subtotal" Style="{StaticResource SummaryRow}" />
+                                <TextBlock Text="{Binding Subtotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
+                                           Style="{StaticResource SummaryRow}"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                            <Grid Margin="0,5,0,0">
+                                <TextBlock Text="Discount" Style="{StaticResource SummaryRow}" />
+                                <TextBlock Text="{Binding Discount, StringFormat=−₹{0:0.00}, FallbackValue=−₹0.00}"
+                                           Style="{StaticResource SummaryRow}"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                            <Grid Margin="0,5,0,0">
+                                <TextBlock Text="Tax / GST" Style="{StaticResource SummaryRow}" />
+                                <TextBlock Text="{Binding GstTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
+                                           Style="{StaticResource SummaryRow}"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                            <Separator Background="{DynamicResource BorderMedium}" Height="1" Margin="0,10,0,10" />
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock Text="TOTAL AMOUNT" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMuted}" />
+                                    <TextBlock Text="{Binding GrandTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
+                                               FontSize="32"
+                                               FontWeight="Bold"
+                                               Foreground="{DynamicResource AccentPrimary}" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Customer -->
+                        <StackPanel Grid.Row="2" Margin="0,4,0,0">
+                            <TextBlock Text="CUSTOMER PHONE (OPTIONAL)" Style="{StaticResource FieldLabel}" Margin="0,6,0,6" />
+                            <TextBox Text="{Binding CustomerPhone, UpdateSourceTrigger=PropertyChanged}"
+                                     Style="{StaticResource DarkTextBox}"
+                                     FontSize="13"
+                                     Tag="Enter customer phone" />
+                        </StackPanel>
+
+                        <!-- Payment -->
+                        <StackPanel Grid.Row="3" Margin="0,14,0,0">
+                            <TextBlock Text="PAYMENT METHOD" Style="{StaticResource FieldLabel}" Margin="0,0,0,7" />
+                            <ListBox ItemsSource="{Binding MethodChips}"
+                                     SelectedItem="{Binding SelectedPaymentMethod, Mode=TwoWay}"
+                                     ItemContainerStyle="{StaticResource PaymentChip}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Padding="0"
+                                     Margin="0,0,-6,0">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                            </ListBox>
+
+                            <!-- CASH panel -->
+                            <StackPanel Margin="0,8,0,0">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="CASH">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="CASH RECEIVED" Style="{StaticResource FieldLabel}" Margin="0,2,0,6" />
                                 <Grid>
-                                    <StackPanel>
-                                        <TextBlock Text="TOTAL AMOUNT" FontSize="11.5" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextMuted}" />
-                                        <TextBlock Text="{Binding GrandTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-                                                   FontSize="32"
-                                                   FontWeight="Bold"
-                                                   Foreground="{DynamicResource AccentPrimary}" />
-                                    </StackPanel>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CashAmountBox"
+                                             Text="{Binding ReceivedAmount, UpdateSourceTrigger=PropertyChanged, StringFormat=\{0:N2\}, TargetNullValue=''}"
+                                             Style="{StaticResource DarkTextBox}"
+                                             FontSize="15" />
+                                    <Button Grid.Column="2"
+                                            Content="{Binding GrandTotal, StringFormat='{}FULL ₹{0:0.00}'}"
+                                            Style="{StaticResource BtnGhost}"
+                                            FontWeight="Bold"
+                                            Padding="12,0"
+                                            Command="{Binding FullCashCommand}"
+                                            ToolTip="Take the exact bill total" />
                                 </Grid>
                             </StackPanel>
 
-                            <!-- Customer -->
-                            <StackPanel Grid.Row="2" Margin="0,4,0,0">
-                                <TextBlock Text="CUSTOMER PHONE (OPTIONAL)" Style="{StaticResource FieldLabel}" Margin="0,6,0,6" />
-                                <TextBox Text="{Binding CustomerPhone, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource DarkTextBox}"
-                                         FontSize="13"
-                                         Tag="Enter customer phone" />
+                            <!-- UPI / CARD panel -->
+                            <StackPanel Margin="0,8,0,0">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="UPI">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="CARD">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="{Binding SelectedPaymentMethod, StringFormat='{}{0} / ONLINE AMOUNT'}"
+                                           Style="{StaticResource FieldLabel}" Margin="0,2,0,6" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="OnlineAmountBox"
+                                             Text="{Binding OnlineAmount, UpdateSourceTrigger=PropertyChanged, StringFormat=\{0:N2\}, TargetNullValue=''}"
+                                             Style="{StaticResource DarkTextBox}"
+                                             FontSize="15" />
+                                    <Button Grid.Column="2"
+                                            Content="{Binding GrandTotal, StringFormat='{}FULL ₹{0:0.00}'}"
+                                            Style="{StaticResource BtnGhost}"
+                                            FontWeight="Bold"
+                                            Padding="12,0"
+                                            Command="{Binding FullOnlineCommand}"
+                                            ToolTip="Take the exact bill total" />
+                                </Grid>
                             </StackPanel>
 
-                            <!-- Payment -->
-                            <StackPanel Grid.Row="3" Margin="0,14,0,0">
-                                <TextBlock Text="PAYMENT METHOD" Style="{StaticResource FieldLabel}" Margin="0,0,0,7" />
-                                <ListBox ItemsSource="{Binding MethodChips}"
-                                         SelectedItem="{Binding SelectedPaymentMethod, Mode=TwoWay}"
-                                         ItemContainerStyle="{StaticResource PaymentChip}"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         Padding="0"
-                                         Margin="0,0,-6,0">
-                                    <ListBox.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel />
-                                        </ItemsPanelTemplate>
-                                    </ListBox.ItemsPanel>
-                                </ListBox>
+                            <!-- Remaining / change banner -->
+                            <Border Background="{DynamicResource BgBase}"
+                                    BorderBrush="{DynamicResource BorderLight}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="12,9"
+                                    Margin="0,10,0,0">
+                                <Grid>
+                                    <TextBlock Text="BALANCE"
+                                               FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMuted}"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding RemainingText}"
+                                               FontSize="17"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Right">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource Success}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasShortfall}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Warning}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
 
-                                <!-- CASH panel -->
-                                <StackPanel Margin="0,8,0,0">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="CASH">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <TextBlock Text="RECEIVED AMOUNT" Style="{StaticResource FieldLabel}" Margin="0,2,0,6" />
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="12" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox Text="{Binding ReceivedAmount, UpdateSourceTrigger=PropertyChanged, StringFormat=\{0:N2\}}"
-                                                 Style="{StaticResource DarkTextBox}"
-                                                 FontSize="15" />
-                                        <TextBlock Grid.Column="2"
-                                                   Text="{Binding SettlementText}"
-                                                   FontSize="13"
-                                                   FontWeight="Bold"
-                                                   VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="{DynamicResource Success}" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding HasShortfall}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource Warning}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </StackPanel>
-
-                                <!-- UPI / CARD panel -->
-                                <StackPanel Margin="0,8,0,0">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="UPI">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                                <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="CARD">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <Border Background="{DynamicResource BgBase}"
-                                            BorderBrush="{DynamicResource BorderLight}"
-                                            BorderThickness="1"
-                                            CornerRadius="6"
-                                            Padding="12,9">
-                                        <Grid>
-                                            <TextBlock Text="{Binding SelectedPaymentMethod, StringFormat={}{0} Payment}"
-                                                       FontSize="12.5"
-                                                       Foreground="{DynamicResource TextPrimary}" />
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                <Ellipse Width="7" Height="7" Fill="{DynamicResource Warning}"
-                                                         VerticalAlignment="Center" />
-                                                <TextBlock Text="Pending — collected on sale"
-                                                           FontSize="11.5"
-                                                           Foreground="{DynamicResource TextMuted}"
-                                                           Margin="6,0,0,0" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </StackPanel>
-
-                                <!-- CREDIT panel -->
-                                <StackPanel Margin="0,8,0,0">
-                                    <StackPanel.Style>
-                                        <Style TargetType="StackPanel">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding SelectedPaymentMethod}" Value="CREDIT">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </StackPanel.Style>
-                                    <Border Background="{DynamicResource AccentTintAlt}"
-                                            CornerRadius="6"
-                                            Padding="12,9">
-                                        <TextBlock Text="Khata sale — customer phone required above."
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold"
-                                                   TextWrapping="Wrap"
-                                                   Foreground="{DynamicResource Warning}" />
-                                    </Border>
-                                </StackPanel>
-                            </StackPanel>
-
-                            <!-- Complete sale -->
-                            <StackPanel Grid.Row="4" Margin="0,14,0,0">
-                                <Button Style="{StaticResource BtnPrimary}"
-                                        FontSize="17"
-                                        FontWeight="Bold"
-                                        Padding="0,16"
-                                        Command="{Binding CompleteSaleCommand}">
-                                    <TextBlock>
-                     <Run Text="F9 — SALE PAKKA   ₹" /><Run Text="{Binding GrandTotal, Mode=OneWay, StringFormat=\{0:0.00\}}" />
-                                     </TextBlock>
-                                 </Button>
-                             </StackPanel>
-                         </Grid>
-                     </Border>
+                        <!-- Complete sale -->
+                        <StackPanel Grid.Row="4" Margin="0,14,0,0">
+                            <Button Style="{StaticResource BtnPrimary}"
+                                    FontSize="17"
+                                    FontWeight="Bold"
+                                    Padding="0,16"
+                                    Command="{Binding CompleteSaleCommand}">
+                                <TextBlock>
+                                    <Run Text="F9 — SALE PAKKA   ₹" /><Run Text="{Binding GrandTotal, Mode=OneWay, StringFormat=\{0:0.00\}}" />
+                                </TextBlock>
+                            </Button>
+                            <TextBlock Text=". → cash box    ·    .. → online box    ·    amount zaroori hai print se pehle"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource TextMuted}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
         </Grid>
 
@@ -1009,7 +618,7 @@
                     <TextBlock FontSize="11"
                                Foreground="{DynamicResource TextMuted}"
                                VerticalAlignment="Center"
-                               Text="F2 Search   ·   F3 / Enter Add Item   ·   F4 New Bill   ·   F6 Clear Cart   ·   F7 Recent / Print Bill   ·   F8 Hold Bill   ·   F9 Sale Pakka   ·   F10 Held Bills   ·   Esc Cancel" />
+                               Text="F2 Search   ·   F3 / Enter Add Item   ·   . Cash   ·   .. Online   ·   F4 New Bill   ·   F6 Clear Cart   ·   F7 Recent / Print   ·   F8 Hold   ·   F9 Sale Pakka   ·   F10 Held Bills   ·   Esc Cancel" />
                 </DockPanel>
             </DockPanel>
         </Border>
@@ -1018,25 +627,10 @@
         <Grid Grid.RowSpan="3"
               Visibility="{Binding ShowReceipt, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
             <Border Background="#88101728" />
->>>>>>> version-2
             <Border Style="{StaticResource Card}"
                     Background="{DynamicResource Surface}"
                     BorderBrush="{DynamicResource AccentRing}"
                     Width="420"
-<<<<<<< HEAD
-                    Padding="36,32"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="50" ShadowDepth="0" Opacity="0.6" Color="#000000" />
-                </Border.Effect>
-                <StackPanel>
-                    <Border Width="68" Height="68" CornerRadius="34"
-                            Background="{DynamicResource Success}"
-                            HorizontalAlignment="Center">
-                        <TextBlock Text="✓"
-                                   FontSize="34"
-=======
                     Padding="34,30"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
@@ -1049,27 +643,17 @@
                             HorizontalAlignment="Center">
                         <TextBlock Text="✓"
                                    FontSize="32"
->>>>>>> version-2
                                    FontWeight="Bold"
                                    Foreground="#FFFFFF"
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
                     </Border>
-<<<<<<< HEAD
-                    <TextBlock Text="SALE COMPLETED"
-                               FontSize="17"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource Success}"
-                               HorizontalAlignment="Center"
-                               Margin="0,16,0,0" />
-=======
                     <TextBlock Text="SALE COMPLETED SUCCESSFULLY"
                                FontSize="15"
                                FontWeight="Bold"
                                Foreground="{DynamicResource Success}"
                                HorizontalAlignment="Center"
                                Margin="0,14,0,0" />
->>>>>>> version-2
                     <TextBlock Text="{Binding LastBillNo, FallbackValue=SML-00000000-0000}"
                                FontSize="13"
                                FontFamily="Consolas"
@@ -1078,19 +662,11 @@
                                Margin="0,6,0,0" />
 
                     <TextBlock Text="{Binding LastGrandTotal, StringFormat=₹{0:0.00}, FallbackValue=₹0.00}"
-<<<<<<< HEAD
-                               FontSize="42"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource TextPrimary}"
-                               HorizontalAlignment="Center"
-                               Margin="0,18,0,0" />
-=======
                                FontSize="40"
                                FontWeight="Bold"
                                Foreground="{DynamicResource TextPrimary}"
                                HorizontalAlignment="Center"
                                Margin="0,16,0,0" />
->>>>>>> version-2
                     <TextBlock Text="{Binding LastUnits, StringFormat={}{0} items, FallbackValue=0 items}"
                                FontSize="12"
                                Foreground="{DynamicResource TextMuted}"
@@ -1103,19 +679,11 @@
                                HorizontalAlignment="Center"
                                Margin="0,10,0,0" />
 
-<<<<<<< HEAD
-                    <Button Content="NEW SALE"
-                            Style="{StaticResource BtnPrimary}"
-                            FontSize="14"
-                            Padding="0,12"
-                            Margin="0,26,0,0"
-=======
                     <Button Content="NEW BILL (F4)"
                             Style="{StaticResource BtnPrimary}"
                             FontSize="14"
                             Padding="0,12"
                             Margin="0,24,0,0"
->>>>>>> version-2
                             Command="{Binding CloseReceiptCommand}" />
                 </StackPanel>
             </Border>

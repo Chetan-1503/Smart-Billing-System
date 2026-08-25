@@ -3,7 +3,7 @@ import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Product, Purchase, PurchaseResponse, Supplier } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader, formatDateTime, formatMoney } from '../components/ui';
-import { Plus } from 'lucide-react';
+import { Plus, ScanLine } from 'lucide-react';
 
 const DEFAULT_STORE_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -31,6 +31,9 @@ export const PurchasesPage: React.FC = () => {
   const [supplierId, setSupplierId] = useState('');
   const [items, setItems] = useState<ItemRow[]>([{ ...EMPTY_ITEM }]);
   const [saving, setSaving] = useState(false);
+  const [scanCode, setScanCode] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanMsg, setScanMsg] = useState('');
 
   const storeId = useMemo(
     () => purchases?.[0]?.store_id ?? DEFAULT_STORE_ID,
@@ -51,6 +54,49 @@ export const PurchasesPage: React.FC = () => {
     const p = products?.find((x) => x.id === items[idx].product_id);
     setItem(idx, p ? { unit_cost: String(p.cost_price), gst_rate: String(p.gst_rate) } : {});
   };
+
+  // Barcode gun / typed code → resolve product → fill a line automatically.
+  const scanAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = scanCode.trim();
+    if (!code || scanBusy) return;
+    setScanBusy(true);
+    setScanMsg('');
+    try {
+      const res = await apiClient.get<Product>(`/products/barcode/${encodeURIComponent(code)}`);
+      const p = res.data;
+      if (!p?.id) throw new Error('not found');
+      const existingIdx = items.findIndex((it) => it.product_id === p.id);
+      if (existingIdx >= 0) {
+        setItem(existingIdx, {
+          quantity_ordered: String(Number(items[existingIdx].quantity_ordered || 0) + 1),
+          unit_cost: String(p.cost_price),
+          gst_rate: String(p.gst_rate),
+        });
+        setScanMsg(`+1 ${p.name} (now ×${Number(items[existingIdx].quantity_ordered) + 1})`);
+      } else {
+        const emptyIdx = items.findIndex((it) => !it.product_id);
+        const row = { product_id: p.id, quantity_ordered: '1', unit_cost: String(p.cost_price), gst_rate: String(p.gst_rate) };
+        if (emptyIdx >= 0) setItem(emptyIdx, row);
+        else setItems((rows) => [...rows, row]);
+        setScanMsg(`Added ${p.name}`);
+      }
+      setScanCode('');
+    } catch {
+      setScanMsg(`No product for barcode ${code}`);
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const orderTotal = useMemo(
+    () =>
+      items.reduce(
+        (sum, it) => sum + (it.product_id ? Number(it.quantity_ordered || 0) * Number(it.unit_cost || 0) : 0),
+        0,
+      ),
+    [items],
+  );
 
   const submitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,6 +251,29 @@ export const PurchasesPage: React.FC = () => {
             </div>
 
             <h3 style={{ fontSize: '0.9rem', fontWeight: 600, margin: 'var(--space-2) 0 var(--space-3)' }}>Items</h3>
+
+            {/* Barcode scan / quick add */}
+            <form onSubmit={scanAdd} style={{ display: 'flex', gap: 8, marginBottom: 'var(--space-2)' }}>
+              <div style={{ position: 'relative', flex: 1 }}>
+                <ScanLine size={15} color="var(--text-muted)" style={{ position: 'absolute', left: 10, top: 11 }} />
+                <input
+                  className="input-field"
+                  style={{ paddingLeft: 32 }}
+                  placeholder="Scan barcode or type code → Enter"
+                  value={scanCode}
+                  onChange={(e) => setScanCode(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-secondary" disabled={scanBusy || !scanCode.trim()}>
+                {scanBusy ? '…' : 'Add'}
+              </button>
+            </form>
+            {scanMsg && (
+              <div style={{ fontSize: '0.78rem', color: scanMsg.startsWith('No product') ? 'var(--status-error)' : 'var(--accent-primary)', marginBottom: 'var(--space-2)' }}>
+                {scanMsg}
+              </div>
+            )}
+
             {items.map((item, idx) => (
               <div key={idx} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: 'var(--space-2)', marginBottom: 'var(--space-2)' }}>
                 <select
@@ -260,14 +329,19 @@ export const PurchasesPage: React.FC = () => {
                 </button>
               </div>
             ))}
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setItems((rows) => [...rows, { ...EMPTY_ITEM }])}
-              style={{ marginBottom: 'var(--space-4)' }}
-            >
-              + Add Item
-            </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: 'var(--space-2) 0 var(--space-4)' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setItems((rows) => [...rows, { ...EMPTY_ITEM }])}
+              >
+                + Add Item
+              </button>
+              <div className="tnum" style={{ fontSize: '0.95rem' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Order total: </span>
+                <strong style={{ color: 'var(--accent-primary)' }}>{formatMoney(orderTotal)}</strong>
+              </div>
+            </div>
 
             <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
               {saving ? 'Creating…' : 'Create Purchase Order'}
