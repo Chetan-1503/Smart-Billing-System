@@ -91,11 +91,12 @@ public partial class MainWindow : Window
         {
             case Key.F2:
                 e.Handled = true;
-                billing.FocusSearch();
+                billing.HoldOrShowHeld();
                 return;
             case Key.F3:
                 e.Handled = true;
-                _ = _billingVm.AddItemAsync();
+                _billingVm.ToggleOnlineMethod();
+                billing.JumpToOnlinePayment();
                 return;
             case Key.F6:
                 e.Handled = true;
@@ -107,23 +108,20 @@ public partial class MainWindow : Window
                 return;
             case Key.F5:
                 e.Handled = true;
-                billing.ShowDirectReturnDialog();
+                _billingVm.ToggleReturnMode();
+                billing.FocusSearch();
                 return;
             case Key.F7:
                 e.Handled = true;
                 billing.ShowRecentBills();
                 return;
-            case Key.F8:
-                e.Handled = true;
-                _billingVm.HoldBill();
-                return;
-            case Key.F10:
-                e.Handled = true;
-                billing.ShowHeldBills();
-                return;
             case Key.F9:
                 e.Handled = true;
-                _ = _billingVm.CompleteSaleAsync();
+                billing.JumpToCashPayment();
+                return;
+            case Key.F12:
+                e.Handled = true;
+                billing.FocusSearch();
                 return;
             case Key.H when Keyboard.Modifiers == ModifierKeys.Control:
                 e.Handled = true;

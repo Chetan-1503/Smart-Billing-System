@@ -71,6 +71,19 @@ public partial class BillingView : UserControl
 
     public void FocusSearch() => SearchBox.Focus();
 
+    public void FocusCart()
+    {
+        if (CartGrid.Items.Count == 0)
+        {
+            FocusSearch();
+            return;
+        }
+
+        CartGrid.SelectedIndex = Math.Max(0, CartGrid.SelectedIndex);
+        CartGrid.ScrollIntoView(CartGrid.SelectedItem);
+        CartGrid.Focus();
+    }
+
     // ── Clock ────────────────────────────────────────────────────────────────
 
     private void UpdateClock(object? sender, EventArgs e) =>
@@ -100,6 +113,8 @@ public partial class BillingView : UserControl
         {
             _dotTimer.Stop();
         }
+
+        SearchResultsPopup.IsOpen = !string.IsNullOrWhiteSpace(text) && SearchResultsList.Items.Count > 0;
     }
 
     public void JumpToCashPayment()
@@ -144,23 +159,180 @@ public partial class BillingView : UserControl
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key is Key.Down or Key.Up && SearchResultsList.Items.Count > 0)
+        {
+            e.Handled = true;
+            SearchResultsPopup.IsOpen = true;
+            SearchResultsList.SelectedIndex = e.Key == Key.Down
+                ? 0
+                : SearchResultsList.Items.Count - 1;
+            SearchResultsList.Focus();
+            return;
+        }
+
         if (e.Key == Key.Enter && !e.Handled)
         {
             _ = _vm?.AddItemAsync();
         }
     }
 
-    private void NewBill_Click(object sender, RoutedEventArgs e) => _vm?.NewBill();
+    private void AmountBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            PrimaryAction_Click(sender, e);
+        }
+    }
 
-    private void HoldBill_Click(object sender, RoutedEventArgs e) => _vm?.HoldBill();
+    private async void PrimaryAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_vm is null)
+        {
+            return;
+        }
 
-    private void HeldBills_Click(object sender, RoutedEventArgs e) => ShowHeldBills();
+        if (_vm.IsReturnMode)
+        {
+            await _vm.ProcessReturnAsync();
+            return;
+        }
 
-    private void RecentBills_Click(object sender, RoutedEventArgs e) => ShowRecentBills();
+        if (ShowYesNoPrompt("ANY CHANGES TO DO?", "Return to the cart before completing the sale?", enterMeansYes: false))
+        {
+            FocusCart();
+            return;
+        }
 
-    private void Return_Click(object sender, RoutedEventArgs e) => ShowDirectReturnDialog();
+        if (!await _vm.CompleteSaleAsync())
+        {
+            return;
+        }
 
-    public void ShowDirectReturnDialog()
+        if (ShowYesNoPrompt("BILL TO PRINT?", "Enter = Yes   ·   Esc = No", enterMeansYes: true))
+        {
+            await _vm.PrintLastCompletedSaleAsync();
+        }
+    }
+
+    private bool ShowYesNoPrompt(string title, string message, bool enterMeansYes)
+    {
+        var result = false;
+        var dlg = new Window
+        {
+            Title = title,
+            Width = 430,
+            Height = 230,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Window.GetWindow(this),
+            Background = (Brush)FindResource("BgBase"),
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+        };
+        var host = new StackPanel { Margin = new Thickness(24) };
+        dlg.Content = host;
+        host.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 18,
+            FontWeight = FontWeights.Bold,
+            Foreground = (Brush)FindResource("TextPrimary"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        });
+        host.Children.Add(new TextBlock
+        {
+            Text = message,
+            FontSize = 13,
+            Foreground = (Brush)FindResource("TextSecondary"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 10, 0, 18),
+        });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+        host.Children.Add(actions);
+        var no = new Button
+        {
+            Content = "NO",
+            Style = (Style)FindResource("BtnGhost"),
+            Width = 120,
+            Padding = new Thickness(0, 10, 0, 10),
+            Margin = new Thickness(0, 0, 10, 0),
+        };
+        var yes = new Button
+        {
+            Content = "YES",
+            Style = (Style)FindResource("BtnPrimary"),
+            Width = 120,
+            Padding = new Thickness(0, 10, 0, 10),
+        };
+        actions.Children.Add(no);
+        actions.Children.Add(yes);
+        no.Click += (_, _) => { result = false; dlg.Close(); };
+        yes.Click += (_, _) => { result = true; dlg.Close(); };
+        dlg.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                result = false;
+                dlg.Close();
+            }
+            else if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                result = enterMeansYes;
+                dlg.Close();
+            }
+        };
+        dlg.Loaded += (_, _) => (enterMeansYes ? yes : no).Focus();
+        dlg.ShowDialog();
+        return result;
+    }
+
+    private void SearchResultsList_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && SearchResultsList.SelectedItem is Product product)
+        {
+            e.Handled = true;
+            _vm?.AddToCart(product);
+            SearchResultsPopup.IsOpen = false;
+            SearchBox.Clear();
+            FocusCart();
+        }
+    }
+
+    private void SearchResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (SearchResultsList.SelectedItem is Product product)
+        {
+            _vm?.AddToCart(product);
+            SearchResultsPopup.IsOpen = false;
+            SearchBox.Clear();
+            FocusCart();
+        }
+    }
+
+    private void CartGrid_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_vm is null || CartGrid.SelectedItem is not SMart.POS.Domain.Entities.CartItem item)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Delete)
+        {
+            e.Handled = true;
+            _vm.RemoveItem(item);
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ShowQuantityEditor(item);
+        }
+    }
+
+    private void ShowQuantityEditor(SMart.POS.Domain.Entities.CartItem item)
     {
         var vm = _vm;
         if (vm is null)
@@ -168,161 +340,95 @@ public partial class BillingView : UserControl
             return;
         }
 
-        if (vm.Items.Any())
-        {
-            vm.StatusMessage = "Finish or clear the current bill before starting a return.";
-            return;
-        }
-
-        vm.ToggleReturnMode();
-
         var dlg = new Window
         {
-            Title = "DIRECT ITEM RETURN",
-            Width = 520,
-            Height = 390,
+            Title = "EDIT QUANTITY",
+            Width = 360,
+            Height = 210,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Owner = Window.GetWindow(this),
             Background = (Brush)FindResource("BgBase"),
             ResizeMode = ResizeMode.NoResize,
         };
-
         var host = new StackPanel { Margin = new Thickness(20) };
         dlg.Content = host;
         host.Children.Add(new TextBlock
         {
-            Text = "Scan or search the returned product. No bill number is required.",
-            Foreground = (Brush)FindResource("TextSecondary"),
-            FontSize = 13,
-            Margin = new Thickness(0, 0, 0, 12),
-        });
-
-        var search = new TextBox
-        {
-            Style = (Style)FindResource("DarkTextBox"),
+            Text = item.Product.Name,
             FontSize = 15,
-            Height = 38,
-            Tag = "Barcode or product name",
-        };
-        host.Children.Add(search);
-
-        var find = new Button
-        {
-            Content = "FIND PRODUCT",
-            Style = (Style)FindResource("BtnPrimary"),
-            Margin = new Thickness(0, 8, 0, 12),
-            Padding = new Thickness(14, 8, 14, 8),
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        host.Children.Add(find);
-
-        var selected = new TextBlock
-        {
+            FontWeight = FontWeights.SemiBold,
             Foreground = (Brush)FindResource("TextPrimary"),
-            FontSize = 14,
-            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10),
-        };
-        host.Children.Add(selected);
-
-        var qtyGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        host.Children.Add(qtyGrid);
-
-        var qty = new TextBox
+        });
+        var quantity = new TextBox
         {
-            Text = "1",
+            Text = item.Quantity.ToString(CultureInfo.InvariantCulture),
             Style = (Style)FindResource("DarkTextBox"),
-            FontSize = 15,
+            FontSize = 18,
         };
-        qtyGrid.Children.Add(qty);
-        Grid.SetColumn(qty, 0);
-
-        var reason = new TextBox
+        host.Children.Add(quantity);
+        var save = new Button
         {
-            Style = (Style)FindResource("DarkTextBox"),
-            FontSize = 13,
-            Tag = "Reason (optional)",
-        };
-        qtyGrid.Children.Add(reason);
-        Grid.SetColumn(reason, 2);
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        host.Children.Add(actions);
-        var cancel = new Button
-        {
-            Content = "CANCEL",
-            Style = (Style)FindResource("BtnGhost"),
-            Padding = new Thickness(16, 8, 16, 8),
-            Margin = new Thickness(0, 0, 8, 0),
-        };
-        var process = new Button
-        {
-            Content = "ADD BACK TO STOCK",
+            Content = "SAVE QUANTITY",
             Style = (Style)FindResource("BtnPrimary"),
-            Padding = new Thickness(16, 8, 16, 8),
-            IsEnabled = false,
+            Padding = new Thickness(14, 9, 14, 9),
+            Margin = new Thickness(0, 12, 0, 0),
         };
-        actions.Children.Add(cancel);
-        actions.Children.Add(process);
-
-        async Task FindAsync()
+        host.Children.Add(save);
+        void Save()
         {
-            if (await vm.FindReturnProductAsync(search.Text))
+            if (!int.TryParse(quantity.Text, out var value) || value <= 0)
             {
-                selected.Text = $"Selected: {vm.ReturnProduct?.Name}\nSKU: {vm.ReturnProduct?.Sku} · Current stock: {vm.ReturnProduct?.StockQuantity}";
-                process.IsEnabled = true;
-                qty.Focus();
-                qty.SelectAll();
+                return;
             }
-            else
-            {
-                selected.Text = vm.StatusMessage;
-                process.IsEnabled = false;
-            }
+            vm.ChangeQuantity(item, value);
+            dlg.Close();
         }
-
-        find.Click += async (_, _) => await FindAsync();
-        search.KeyDown += async (_, e) =>
+        save.Click += (_, _) => Save();
+        quantity.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                await FindAsync();
+                Save();
             }
         };
-        cancel.Click += (_, _) =>
-        {
-            vm.CancelReturn();
-            dlg.Close();
-        };
-        process.Click += async (_, _) =>
-        {
-            if (!int.TryParse(qty.Text, out var quantity) || quantity <= 0)
-            {
-                selected.Text = "Enter a valid quantity greater than zero.";
-                return;
-            }
-
-            vm.ReturnQuantity = quantity;
-            vm.ReturnReason = reason.Text;
-            await vm.ProcessReturnAsync();
-            if (vm.ReturnProduct is null)
-            {
-                dlg.Close();
-            }
-        };
-
-        dlg.Closed += (_, _) =>
-        {
-            if (vm.IsReturnMode)
-            {
-                vm.CancelReturn();
-            }
-        };
+        dlg.Loaded += (_, _) => { quantity.Focus(); quantity.SelectAll(); };
         dlg.ShowDialog();
+        FocusCart();
+    }
+
+    private void NewBill_Click(object sender, RoutedEventArgs e) => _vm?.NewBill();
+
+    private void HoldBill_Click(object sender, RoutedEventArgs e) => _vm?.HoldBill();
+
+    private void HoldOrHeld_Click(object sender, RoutedEventArgs e) => HoldOrShowHeld();
+
+    public void HoldOrShowHeld()
+    {
+        if (_vm is null)
+        {
+            return;
+        }
+
+        if (_vm.Items.Any())
+        {
+            _vm.HoldBill();
+        }
+        else
+        {
+            ShowHeldBills();
+        }
+    }
+
+    private void HeldBills_Click(object sender, RoutedEventArgs e) => ShowHeldBills();
+
+    private void RecentBills_Click(object sender, RoutedEventArgs e) => ShowRecentBills();
+
+    private void Return_Click(object sender, RoutedEventArgs e)
+    {
+        _vm?.ToggleReturnMode();
+        FocusSearch();
     }
 
     private void Logout_Click(object sender, RoutedEventArgs e)
@@ -527,4 +633,15 @@ public sealed class PlusOneConverter : IValueConverter
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
         throw new NotSupportedException();
+}
+
+public sealed class DecimalZeroToEmptyConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) =>
+        value is decimal amount && amount == 0m ? string.Empty : value?.ToString() ?? string.Empty;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        decimal.TryParse(value?.ToString(), NumberStyles.Number, culture, out var amount)
+            ? amount
+            : 0m;
 }

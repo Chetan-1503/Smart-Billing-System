@@ -34,6 +34,7 @@ public sealed class BillingViewModel : ViewModelBase
     private Product? _returnProduct;
     private int _returnQuantity = 1;
     private string _returnReason = string.Empty;
+    private Sale? _lastCompletedSale;
 
     public static readonly string[] PaymentMethods = { "CASH", "UPI", "CARD" };
 
@@ -120,6 +121,11 @@ public sealed class BillingViewModel : ViewModelBase
     public string ReturnStockText => ReturnProduct is null
         ? "Select a product to return"
         : $"Current stock: {ReturnProduct.StockQuantity} · After return: {ReturnProduct.StockQuantity + ReturnQuantity}";
+
+    public string ModeTitle => IsReturnMode ? "ITEM RETURN" : "BILL SUMMARY";
+    public string PrimaryActionText => IsReturnMode
+        ? $"RETURN PAKKA   ₹{GrandTotal:0.00}"
+        : $"SALE PAKKA   ₹{GrandTotal:0.00}";
 
     public string SearchText
     {
@@ -277,14 +283,10 @@ public sealed class BillingViewModel : ViewModelBase
             return;
         }
 
-        if (IsReturnMode)
-        {
-            SelectReturnProduct(product);
-            return;
-        }
-
         _cart.Add(product);
-        StatusMessage = $"Added {product.Name} ({product.Sku})";
+        StatusMessage = IsReturnMode
+            ? $"Return item added: {product.Name} ({product.Sku})"
+            : $"Added {product.Name} ({product.Sku})";
         OnCartChanged();
     }
 
@@ -303,14 +305,8 @@ public sealed class BillingViewModel : ViewModelBase
             product = results[0];
         }
 
-        if (IsReturnMode)
-        {
-            SelectReturnProduct(product);
-            return;
-        }
-
         _cart.Add(product);
-        StatusMessage = $"Added {product.Name}";
+        StatusMessage = IsReturnMode ? $"Return item added: {product.Name}" : $"Added {product.Name}";
         SearchText = string.Empty;
         OnCartChanged();
     }
@@ -337,7 +333,7 @@ public sealed class BillingViewModel : ViewModelBase
     public void AddToCart(Product product)
     {
         _cart.Add(product);
-        StatusMessage = $"Added {product.Name}";
+        StatusMessage = IsReturnMode ? $"Return item added: {product.Name}" : $"Added {product.Name}";
         OnCartChanged();
     }
 
@@ -361,6 +357,8 @@ public sealed class BillingViewModel : ViewModelBase
         ReturnQuantity = 1;
         ReturnReason = string.Empty;
         StatusMessage = "Return mode: scan or search the item to add it back to stock.";
+        OnPropertyChanged(nameof(ModeTitle));
+        OnPropertyChanged(nameof(PrimaryActionText));
         FocusRequested?.Invoke();
     }
 
@@ -374,25 +372,29 @@ public sealed class BillingViewModel : ViewModelBase
 
     public async Task ProcessReturnAsync()
     {
-        if (!IsReturnMode || ReturnProduct is null)
+        if (!IsReturnMode || _cart.IsEmpty)
         {
-            StatusMessage = "Scan or select a product first.";
+            StatusMessage = "Add at least one returned product first.";
             return;
         }
 
         try
         {
-            var product = ReturnProduct;
-            var newStock = await _returns.ProcessDirectReturnAsync(
-                product,
-                ReturnQuantity,
-                string.IsNullOrWhiteSpace(ReturnReason) ? null : ReturnReason.Trim());
+            var returned = _cart.Items.Select(item => (item.Product, item.Quantity)).ToList();
+            foreach (var (product, quantity) in returned)
+            {
+                var newStock = await _returns.ProcessDirectReturnAsync(product, quantity);
+                product.StockQuantity = newStock;
+            }
 
-            StatusMessage = $"Return completed: {ReturnQuantity} × {product.Name}. Stock is now {newStock}.";
-            ReturnProduct = null;
-            ReturnQuantity = 1;
-            ReturnReason = string.Empty;
+            var units = returned.Sum(item => item.Quantity);
+            _cart.Clear();
+            IsReturnMode = false;
             SearchText = string.Empty;
+            StatusMessage = $"Return completed: {units} unit(s) added back to stock.";
+            OnCartChanged();
+            OnPropertyChanged(nameof(ModeTitle));
+            OnPropertyChanged(nameof(PrimaryActionText));
             FocusRequested?.Invoke();
         }
         catch (Exception ex)
@@ -401,14 +403,39 @@ public sealed class BillingViewModel : ViewModelBase
         }
     }
 
+    public void ToggleOnlineMethod()
+    {
+        SelectedPaymentMethod = SelectedPaymentMethod == "UPI" ? "CARD" : "UPI";
+        StatusMessage = $"Online method: {SelectedPaymentMethod}. Enter amount.";
+    }
+
+    public void FocusCashPaymentRequested() => PaymentEntryRequired?.Invoke("CASH");
+
+    public void FocusSearchRequested() => FocusRequested?.Invoke();
+
+    public async Task<bool> CompleteReturnOrSaleAsync()
+    {
+        if (IsReturnMode)
+        {
+            await ProcessReturnAsync();
+            return false;
+        }
+
+        return await CompleteSaleAsync();
+    }
+
     public void CancelReturn()
     {
+        _cart.Clear();
         IsReturnMode = false;
         ReturnProduct = null;
         ReturnQuantity = 1;
         ReturnReason = string.Empty;
         SearchText = string.Empty;
         StatusMessage = "Sale mode ready.";
+        OnCartChanged();
+        OnPropertyChanged(nameof(ModeTitle));
+        OnPropertyChanged(nameof(PrimaryActionText));
         FocusRequested?.Invoke();
     }
 
@@ -522,11 +549,11 @@ public sealed class BillingViewModel : ViewModelBase
         StatusMessage = "Full amount on UPI/Card.";
     }
 
-    public async Task CompleteSaleAsync()
+    public async Task<bool> CompleteSaleAsync()
     {
         if (_cart.IsEmpty || ShowReceipt)
         {
-            return;
+            return false;
         }
 
         // A bill may not be printed unless an amount was actually entered
@@ -534,7 +561,7 @@ public sealed class BillingViewModel : ViewModelBase
         if (!ValidatePaymentEntered(out var validationMessage))
         {
             StatusMessage = validationMessage;
-            return;
+            return false;
         }
 
         try
@@ -555,7 +582,9 @@ public sealed class BillingViewModel : ViewModelBase
             var sale = await _billing.CompleteSaleAsync(
                 split,
                 null,
-                string.IsNullOrWhiteSpace(CustomerPhone) ? null : CustomerPhone);
+                string.IsNullOrWhiteSpace(CustomerPhone) ? null : CustomerPhone,
+                printReceipt: false);
+            _lastCompletedSale = sale;
 
             LastBillNo = sale.BillNo;
             LastGrandTotal = sale.GrandTotal;
@@ -569,16 +598,32 @@ public sealed class BillingViewModel : ViewModelBase
             }
 
             LastPaymentSummary = summary;
-            ShowReceipt = true;
-
             StatusMessage = "Sale completed successfully";
             ResetTender();
+            CustomerPhone = string.Empty;
+            SelectedPaymentMethod = "CASH";
             OnCartChanged();
+            return true;
         }
         catch (Exception ex)
         {
             StatusMessage = $"Error: {ex.Message}";
+            return false;
         }
+    }
+
+    public async Task PrintLastCompletedSaleAsync()
+    {
+        if (_lastCompletedSale is null)
+        {
+            StatusMessage = "No completed sale is available to print.";
+            return;
+        }
+
+        var printed = await _billing.ReprintReceiptAsync(_lastCompletedSale);
+        StatusMessage = printed
+            ? $"Printed {_lastCompletedSale.BillNo}."
+            : "Sale saved, but no receipt printer is configured.";
     }
 
     private bool ValidatePaymentEntered(out string message)
@@ -613,18 +658,6 @@ public sealed class BillingViewModel : ViewModelBase
 
     public void OnCartChanged()
     {
-        // Suggest exact totals in the boxes until the cashier types a custom amount.
-        if (!_receivedDirty && _receivedAmount != _cart.GrandTotal)
-        {
-            _receivedAmount = _cart.GrandTotal;
-            OnPropertyChanged(nameof(ReceivedAmount));
-        }
-        if (!_onlineDirty && _onlineAmount != _cart.GrandTotal)
-        {
-            _onlineAmount = _cart.GrandTotal;
-            OnPropertyChanged(nameof(OnlineAmount));
-        }
-
         OnPropertyChanged(nameof(ItemCount));
         OnPropertyChanged(nameof(Subtotal));
         OnPropertyChanged(nameof(GstTotal));
@@ -634,6 +667,7 @@ public sealed class BillingViewModel : ViewModelBase
         OnPropertyChanged(nameof(TotalUnits));
         OnPropertyChanged(nameof(RemainingText));
         OnPropertyChanged(nameof(HasShortfall));
+        OnPropertyChanged(nameof(PrimaryActionText));
     }
 
     public async Task LoadSearchResultsAsync()

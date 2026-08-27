@@ -46,6 +46,7 @@ public sealed class BillingService
         PaymentSplit payment,
         string? customerName = null,
         string? customerPhone = null,
+        bool printReceipt = true,
         CancellationToken ct = default)
     {        if (_cart.IsEmpty)
         {
@@ -76,7 +77,10 @@ public sealed class BillingService
 
         _cart.Clear();
 
-        await TryPrintReceiptAsync(sale, config, ct);
+        if (printReceipt)
+        {
+            await TryPrintReceiptAsync(sale, config, ct);
+        }
         await TryOpenDrawerAsync(ct);
         await TryShowTotalAsync(sale.GrandTotal, ct);
 
