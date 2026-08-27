@@ -153,6 +153,7 @@
                     <Button Content="HOLD BILL  ·  F8" Style="{StaticResource HeaderChip}" Click="HoldBill_Click" Margin="6,0" />
                     <Button Content="HELD LIST  ·  F10" Style="{StaticResource HeaderChip}" Click="HeldBills_Click" />
                     <Button Content="RECENT / PRINT  ·  F7" Style="{StaticResource HeaderChip}" Click="RecentBills_Click" Margin="6,0" />
+                    <Button Content="RETURN  ·  F5" Style="{StaticResource HeaderChip}" Click="Return_Click" Margin="6,0" Foreground="{DynamicResource Warning}" />
                     <Button Content="⎋ LOGOUT"
                             Style="{StaticResource HeaderChip}"
                             Foreground="{DynamicResource Danger}"
@@ -378,9 +379,12 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Text="BILL SUMMARY" Style="{StaticResource SectionHeader}" />
+                         <Grid>
+                             <TextBlock Text="BILL SUMMARY" Style="{StaticResource SectionHeader}" />
+                             <Button Content="RETURN" Style="{StaticResource BtnGhost}" Click="Return_Click" HorizontalAlignment="Right" Padding="12,5" Foreground="{DynamicResource Warning}" />
+                         </Grid>
 
-                        <!-- Totals -->
+                         <!-- Totals -->
                         <StackPanel Grid.Row="1" Margin="0,12,0,0">
                             <Grid>
                                 <TextBlock Text="Items" Style="{StaticResource SummaryRow}" />

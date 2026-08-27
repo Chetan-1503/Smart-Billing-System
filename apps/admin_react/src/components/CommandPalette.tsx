@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Search, Package, Settings, BookOpen, LayoutDashboard, ShoppingCart, Zap,
   Boxes, Truck, Receipt, Users, TrendingUp, LineChart, UserCog, Activity,
-  DatabaseBackup, Moon, Sun, LogOut, CornerDownLeft,
+  DatabaseBackup, Moon, Sun, LogOut, CornerDownLeft, RotateCcw, Tag, Ruler, Barcode, Bot, ReceiptText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -30,13 +30,21 @@ const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/pos', label: 'POS Billing', icon: Zap },
   { to: '/sales', label: 'Sales', icon: ShoppingCart },
+  { to: '/sales-returns', label: 'Sales Returns', icon: RotateCcw },
   { to: '/products', label: 'Products', icon: Package },
+  { to: '/barcodes', label: 'Barcode Management', icon: Barcode },
+  { to: '/categories', label: 'Categories', icon: Tag },
+  { to: '/brands', label: 'Brands', icon: ReceiptText },
+  { to: '/units', label: 'Units', icon: Ruler },
+  { to: '/tax-config', label: 'Tax Configuration', icon: Receipt },
   { to: '/inventory', label: 'Inventory', icon: Boxes },
   { to: '/purchases', label: 'Purchases', icon: Truck },
+  { to: '/purchase-returns', label: 'Purchase Returns', icon: RotateCcw },
   { to: '/expenses', label: 'Expenses', icon: Receipt },
-  { to: '/partners', label: 'Suppliers', icon: Users },
+  { to: '/partners', label: 'Partners', icon: Users },
   { to: '/insights', label: 'Sales Insights', icon: TrendingUp },
   { to: '/pl', label: 'Profit & Loss', icon: LineChart },
+  { to: '/ai-assistant', label: 'AI Assistant', icon: Bot },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 const ADMIN_ITEMS = [

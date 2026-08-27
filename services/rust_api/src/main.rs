@@ -1,7 +1,9 @@
 mod audit;
 mod admin;
+mod ai;
 mod analytics;
 mod auth;
+mod barcodes;
 mod billing;
 mod common;
 mod config;
@@ -9,9 +11,11 @@ mod customers;
 mod database;
 mod expenses;
 mod inventory;
+mod master_data;
 mod middleware;
 mod payments;
 mod products;
+mod purchase_returns;
 mod purchases;
 mod realtime;
 mod reports;
@@ -76,16 +80,20 @@ async fn main() {
         .merge(billing::router())
         .merge(payments::router())
         .merge(purchases::router())
+        .merge(purchase_returns::router())
         .merge(suppliers::router())
         .merge(customers::router())
         .merge(returns::router())
         .merge(expenses::router())
+        .merge(master_data::router())
+        .merge(barcodes::router())
         .merge(reports::router())
         .merge(sync::router())
         .merge(realtime::router())
         .merge(audit::router())
         .merge(analytics::router())
         .merge(admin::router())
+        .merge(ai::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::middleware::rbac::rbac_guard,

@@ -84,6 +84,21 @@ public sealed class ApiClient
         var envelope = await response.Content.ReadFromJsonAsync<ListResponse<ProductDto>>(_jsonOptions, ct);
         return envelope?.Data;
     }
+
+    public async Task<List<ProductBarcodeDto>?> FetchBarcodesAsync(CancellationToken ct = default)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "/products/barcodes");
+        if (AccessToken is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
+        }
+
+        var response = await _http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+
+        var envelope = await response.Content.ReadFromJsonAsync<ListResponse<ProductBarcodeDto>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
 }
 
 public sealed class LoginResult
@@ -153,6 +168,24 @@ public sealed class ProductDto
 
     [JsonPropertyName("is_active")]
     public bool IsActive { get; set; }
+}
+
+public sealed class ProductBarcodeDto
+{
+    [JsonPropertyName("id")]
+    public Guid Id { get; set; }
+
+    [JsonPropertyName("product_id")]
+    public Guid ProductId { get; set; }
+
+    [JsonPropertyName("barcode")]
+    public string Barcode { get; set; } = string.Empty;
+
+    [JsonPropertyName("barcode_type")]
+    public string BarcodeType { get; set; } = "EAN13";
+
+    [JsonPropertyName("is_primary")]
+    public bool IsPrimary { get; set; }
 }
 
 public sealed class ListResponse<T>

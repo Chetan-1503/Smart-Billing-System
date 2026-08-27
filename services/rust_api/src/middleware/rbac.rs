@@ -47,9 +47,20 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
         ("GET" | "HEAD", p) if p.starts_with("/purchases") => Some("PURCHASE_VIEW"),
         (_, p) if p.starts_with("/purchases") => Some("PURCHASE_RECEIVE"),
 
+        (_, p) if p.starts_with("/purchase-returns") => Some("PURCHASE_RETURN_CREATE"),
+        ("GET" | "HEAD", p) if p.starts_with("/purchase-returns") => Some("PURCHASE_RETURN_VIEW"),
+
         (_, p) if p.starts_with("/suppliers") => Some("SUPPLIER_MANAGE"),
         (_, p) if p.starts_with("/customers") => Some("CUSTOMER_MANAGE"),
         (_, p) if p.starts_with("/returns") => Some("RETURN_CREATE"),
+
+        (_, p) if p.starts_with("/categories") => Some("CATEGORY_MANAGE"),
+        (_, p) if p.starts_with("/brands") => Some("BRAND_MANAGE"),
+        (_, p) if p.starts_with("/units") => Some("UNIT_MANAGE"),
+        (_, p) if p.starts_with("/taxes") => Some("TAX_CONFIGURE"),
+
+        ("GET" | "HEAD", p) if p.starts_with("/products") && p.contains("/barcodes") => Some("PRODUCT_VIEW"),
+        (_, p) if p.starts_with("/products") && p.contains("/barcodes") => Some("PRODUCT_EDIT"),
 
         (_, p) if p.starts_with("/expenses") => Some("EXPENSE_MANAGE"),
 

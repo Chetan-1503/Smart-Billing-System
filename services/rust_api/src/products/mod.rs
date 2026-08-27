@@ -21,6 +21,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/products/{id}", get(get_product).put(update_product))
         .route("/products/{id}/history", get(product_history))
         .route("/products/barcode/{barcode}", get(get_product_by_barcode))
+        .route("/products/barcodes", get(list_all_barcodes))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, FromRow)]
@@ -276,4 +277,28 @@ pub async fn product_history(
     .await?;
 
     Ok(ApiResponse::ok(ProductHistory { ledger, sales }))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct ProductBarcodeRow {
+    pub id: Uuid,
+    pub product_id: Uuid,
+    pub barcode: String,
+    pub barcode_type: String,
+    pub is_primary: bool,
+}
+
+/// GET /products/barcodes — returns every extra barcode for catalog sync.
+pub async fn list_all_barcodes(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ApiResponse<Vec<ProductBarcodeRow>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let rows = sqlx::query_as::<_, ProductBarcodeRow>(
+        "SELECT id, product_id, barcode, barcode_type, is_primary FROM product_barcodes ORDER BY product_id",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
 }

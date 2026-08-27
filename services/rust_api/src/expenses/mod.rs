@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, Query, State},
-    routing::{delete, get},
+    routing::get,
     Json, Router,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -20,7 +20,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/expenses", get(list_expenses).post(create_expense))
         .route("/expenses/summary", get(expense_summary))
-        .route("/expenses/{id}", delete(delete_expense))
+        .route("/expenses/{id}", get(get_expense).put(update_expense).delete(delete_expense))
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -153,6 +153,57 @@ pub async fn create_expense(
     .await;
 
     Ok(ApiResponse::ok_with_message(expense, "Expense recorded"))
+}
+
+pub async fn get_expense(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<Expense>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let row = sqlx::query_as::<_, Expense>(&format!(
+        "SELECT {EXPENSE_COLUMNS} FROM expenses WHERE id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Expense not found".to_string()))?;
+    Ok(ApiResponse::ok(row))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateExpenseRequest {
+    pub category: Option<String>,
+    pub description: Option<String>,
+    pub amount: Option<f64>,
+    pub expense_date: Option<NaiveDate>,
+    pub payment_method: Option<String>,
+    pub receipt_reference: Option<String>,
+}
+
+pub async fn update_expense(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateExpenseRequest>,
+) -> Result<Json<ApiResponse<Expense>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let row = sqlx::query_as::<_, Expense>(&format!(
+        r#"UPDATE expenses SET category = COALESCE($2, category), description = COALESCE($3, description), amount = COALESCE($4, amount), expense_date = COALESCE($5, expense_date), payment_method = COALESCE($6, payment_method), receipt_reference = COALESCE($7, receipt_reference) WHERE id = $1 RETURNING {EXPENSE_COLUMNS}"#
+    ))
+    .bind(id)
+    .bind(&req.category.map(|c| c.to_uppercase()))
+    .bind(&req.description)
+    .bind(req.amount)
+    .bind(req.expense_date)
+    .bind(&req.payment_method)
+    .bind(&req.receipt_reference)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Expense not found".to_string()))?;
+
+    write_audit(pool, &auth.claims, "EXPENSE_UPDATED", &id, None, json!({"updated": true})).await;
+
+    Ok(ApiResponse::ok_with_message(row, "Expense updated"))
 }
 
 pub async fn delete_expense(

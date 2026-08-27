@@ -48,6 +48,7 @@ pub struct SaleResponse {
 pub struct SaleItem {
     pub id: Uuid,
     pub sale_id: Uuid,
+    pub product_id: Option<Uuid>,
     pub sku: String,
     pub product_name: String,
     pub quantity: i32,
@@ -82,6 +83,11 @@ pub struct CreateSaleItem {
 #[derive(Debug, Deserialize)]
 pub struct ListSalesParams {
     pub limit: Option<i64>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub payment_method: Option<String>,
+    pub cashier_id: Option<String>,
+    pub search: Option<String>,
 }
 
 pub async fn list_sales(
@@ -90,20 +96,41 @@ pub async fn list_sales(
 ) -> Result<Json<ApiResponse<Vec<Sale>>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    let limit = params.limit.unwrap_or(0).clamp(0, 500);
-    let sql = if limit > 0 {
-        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s ORDER BY created_at DESC LIMIT $1"
-    } else {
-        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s ORDER BY created_at DESC"
-    };
+    let limit = params.limit.unwrap_or(200).clamp(1, 1000);
 
-    let mut query = sqlx::query_as::<_, Sale>(sql);
-    if limit > 0 {
-        query = query.bind(limit);
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT s.id, s.bill_no, s.counter_id, s.cashier_id, s.customer_name, s.customer_phone, s.subtotal, s.tax_amount, s.discount_amount, s.grand_total, (SELECT p.payment_method FROM payments p WHERE p.sale_id = s.id LIMIT 1) AS payment_method, s.created_at FROM sales s WHERE 1 = 1"
+    );
+
+    if let Some(ref from) = params.from {
+        qb.push(" AND s.created_at >= ").push_bind(from.as_str());
+    }
+    if let Some(ref to) = params.to {
+        qb.push(" AND s.created_at <= ").push_bind(to.as_str());
+    }
+    if let Some(ref pm) = params.payment_method {
+        qb.push(" AND EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = s.id AND upper(p.payment_method) = upper(")
+            .push_bind(pm.as_str())
+            .push("))");
+    }
+    if let Some(ref cid) = params.cashier_id {
+        qb.push(" AND s.cashier_id = ")
+            .push_bind(uuid::Uuid::parse_str(cid).map_err(|_| AppError::BadRequest("Invalid cashier_id".into()))?);
+    }
+    if let Some(ref q) = params.search {
+        let pat = format!("%{}%", q);
+        qb.push(" AND (s.bill_no ILIKE ")
+            .push_bind(pat.clone())
+            .push(" OR s.customer_phone ILIKE ")
+            .push_bind(pat.clone())
+            .push(" OR s.customer_name ILIKE ")
+            .push_bind(pat)
+            .push(")");
     }
 
-    let sales = query.fetch_all(pool).await?;
+    qb.push(" ORDER BY s.created_at DESC LIMIT ").push_bind(limit);
 
+    let sales = qb.build_query_as::<Sale>().fetch_all(pool).await?;
     Ok(ApiResponse::list(sales))
 }
 
@@ -122,7 +149,7 @@ pub async fn get_sale(
     .ok_or_else(|| AppError::NotFound("Sale not found".to_string()))?;
 
     let items = sqlx::query_as::<_, SaleItem>(
-        "SELECT id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
+        "SELECT id, sale_id, product_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
     )
     .bind(id)
     .fetch_all(pool)
@@ -206,14 +233,21 @@ pub async fn create_sale(
     for (item_id, sku, product_name, quantity, unit_price, item_discount, gst_rate, line_total) in
         &line_items
     {
+        // Resolve product_id from SKU for the sale_items row
+        let product_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM products WHERE sku = $1")
+            .bind(sku)
+            .fetch_optional(&mut *tx)
+            .await?;
+
         sqlx::query(
             r#"
-            INSERT INTO sale_items (id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            INSERT INTO sale_items (id, sale_id, product_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             "#,
         )
         .bind(item_id)
         .bind(sale_id)
+        .bind(product_id)
         .bind(sku)
         .bind(product_name)
         .bind(quantity)
@@ -227,6 +261,7 @@ pub async fn create_sale(
         items.push(SaleItem {
             id: *item_id,
             sale_id,
+            product_id,
             sku: sku.clone(),
             product_name: product_name.clone(),
             quantity: *quantity,
@@ -358,7 +393,7 @@ pub async fn cancel_sale(
     let mut tx = pool.begin().await?;
 
     let items = sqlx::query_as::<_, SaleItem>(
-        "SELECT id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
+        "SELECT id, sale_id, product_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total FROM sale_items WHERE sale_id = $1",
     )
     .bind(id)
     .fetch_all(&mut *tx)

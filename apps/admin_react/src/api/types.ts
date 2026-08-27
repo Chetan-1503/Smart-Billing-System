@@ -118,6 +118,7 @@ export interface Sale {
 export interface SaleItem {
   id: string;
   sale_id: string;
+  product_id?: string | null;
   sku: string;
   product_name: string;
   quantity: number;
@@ -487,4 +488,127 @@ export interface SyncStatus {
   pending: number;
   processed: number;
   failed: number;
+}
+
+/* ─── Master Data ─── */
+
+export interface Category {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Brand {
+  id: string;
+  name: string;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface Unit {
+  id: string;
+  name: string;
+  abbreviation: string;
+  created_at: string;
+}
+
+export interface Tax {
+  id: string;
+  name: string;
+  hsn_code: string | null;
+  cgst_rate: number;
+  sgst_rate: number;
+  igst_rate: number;
+  cess_rate: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+/* ─── Product Barcodes ─── */
+
+export interface ProductBarcode {
+  id: string;
+  product_id: string;
+  barcode: string;
+  barcode_type: string;
+  is_primary: boolean;
+  created_at: string;
+}
+
+/* ─── Purchase Returns ─── */
+
+export interface PurchaseReturn {
+  id: string;
+  return_no: string;
+  purchase_id: string;
+  supplier_id: string;
+  return_type: string;
+  grand_total: number;
+  reason: string | null;
+  processed_by: string | null;
+  created_at: string;
+}
+
+export interface PurchaseReturnItem {
+  id: string;
+  purchase_return_id: string;
+  purchase_item_id: string | null;
+  product_id: string;
+  quantity: number;
+  unit_cost: number;
+  line_total: number;
+  reason: string | null;
+}
+
+export interface PurchaseReturnResponse {
+  purchase_return: PurchaseReturn;
+  items: PurchaseReturnItem[];
+}
+
+/* ─── Sales Return ─── */
+
+export interface SalesReturn {
+  id: string;
+  return_no: string;
+  original_sale_id: string;
+  customer_id: string | null;
+  return_type: string;
+  grand_total: number;
+  refund_method: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface SalesReturnItem {
+  id: string;
+  return_id: string;
+  product_id: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  reason: string | null;
+}
+
+export interface SalesReturnResponse {
+  return_record: SalesReturn;
+  items: SalesReturnItem[];
+}
+
+/* ─── AI Assistant ─── */
+
+export interface AIChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  actions?: AIAction[];
+}
+
+export interface AIAction {
+  type: string;
+  label: string;
+  params: Record<string, unknown>;
+  dangerous?: boolean;
 }

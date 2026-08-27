@@ -105,6 +105,10 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 _billingVm.NewBill();
                 return;
+            case Key.F5:
+                e.Handled = true;
+                billing.ShowDirectReturnDialog();
+                return;
             case Key.F7:
                 e.Handled = true;
                 billing.ShowRecentBills();

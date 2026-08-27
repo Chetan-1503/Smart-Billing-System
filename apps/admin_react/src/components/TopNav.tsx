@@ -1,25 +1,41 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useApi } from '../hooks/useApi';
 import {
   Settings as SettingsIcon, Users as UsersIcon, Database,
-  Search, Bell, LogOut, Moon, Sun, ChevronLeft, ChevronDown, AlertTriangle,
+  Search, Bell, LogOut, Moon, Sun, ChevronLeft, ChevronDown, AlertTriangle, Package, BarChart3, Bot, Layers,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { InventoryReportRow } from '../api/types';
 
-const LINKS = [
+const CORE_LINKS = [
   { to: '/', label: 'Dashboard' },
-  { to: '/pos', label: '⚡ POS' },
+  { to: '/pos', label: 'POS' },
   { to: '/sales', label: 'Sales' },
+];
+
+const PRODUCT_DROPDOWN = [
   { to: '/products', label: 'Products' },
+  { to: '/barcodes', label: 'Barcodes' },
+  { to: '/categories', label: 'Categories' },
+  { to: '/brands', label: 'Brands' },
+  { to: '/units', label: 'Units' },
+  { to: '/tax-config', label: 'Tax Config' },
+];
+
+const OPS_DROPDOWN = [
+  { to: '/purchases', label: 'Purchases' },
+  { to: '/purchase-returns', label: 'Purchase Returns' },
+  { to: '/sales-returns', label: 'Sales Returns' },
+  { to: '/expenses', label: 'Expenses' },
   { to: '/inventory', label: 'Inventory' },
-  { to: '/purchases', label: 'Purchases', cls: 'nv-t3' },
-  { to: '/expenses', label: 'Expenses', cls: 'nv-t2' },
-  { to: '/partners', label: 'Suppliers', cls: 'nv-t2' },
-  { to: '/insights', label: 'Insights', cls: 'nv-t1' },
-  { to: '/pl', label: 'P&L', cls: 'nv-t1' },
+  { to: '/partners', label: 'Partners' },
+];
+
+const REPORT_DROPDOWN = [
+  { to: '/insights', label: 'Insights' },
+  { to: '/pl', label: 'P&L' },
 ];
 
 export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette }) => {
@@ -28,9 +44,15 @@ export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette 
   const navigate = useNavigate();
   const [bellOpen, setBellOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
+  const [productsOpen, setProductsOpen] = useState(false);
+  const [opsOpen, setOpsOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const [online, setOnline] = useState(true);
   const bellRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const productsRef = useRef<HTMLDivElement>(null);
+  const opsRef = useRef<HTMLDivElement>(null);
+  const reportRef = useRef<HTMLDivElement>(null);
 
   // Admin-only module
   const isAdmin = user?.role === 'OWNER' || user?.role === 'ADMIN';
@@ -40,6 +62,18 @@ export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette 
     fetch(`${(import.meta as unknown as { env: Record<string, string> }).env.VITE_API_URL ?? 'http://127.0.0.1:8000'}/health`)
       .then((r) => setOnline(r.ok))
       .catch(() => setOnline(false));
+  }, []);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(e.target as Node)) setBellOpen(false);
+      if (userRef.current && !userRef.current.contains(e.target as Node)) setUserOpen(false);
+      if (productsRef.current && !productsRef.current.contains(e.target as Node)) setProductsOpen(false);
+      if (opsRef.current && !opsRef.current.contains(e.target as Node)) setOpsOpen(false);
+      if (reportRef.current && !reportRef.current.contains(e.target as Node)) setReportOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return document.removeEventListener('mousedown', onDocClick);
   }, []);
 
   useEffect(() => {
@@ -106,14 +140,34 @@ export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette 
         </span>
       </div>
 
-      {/* All modules — flat, no sliding; low-priority links collapse via CSS tiers */}
-      <nav style={{ flex: 1, display: 'flex', justifyContent: 'center', overflow: 'hidden', minWidth: 0 }}>
+      {/* Nav */}
+      <nav style={{ flex: 1, display: 'flex', justifyContent: 'center', overflow: 'visible', minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
-          {LINKS.map((l) => (
-            <NavLink key={l.to} to={l.to} end={l.to === '/'} style={linkStyle} className={l.cls}>
+          {CORE_LINKS.map((l) => (
+            <NavLink key={l.to} to={l.to} end={l.to === '/'} style={linkStyle}>
               {l.label}
             </NavLink>
           ))}
+
+          {/* Products dropdown */}
+          <div ref={productsRef}>
+            <DropdownNavInner open={productsOpen} onToggle={() => setProductsOpen(o => !o)} icon={Package} label="Products" items={PRODUCT_DROPDOWN} onNavigate={() => setProductsOpen(false)} />
+          </div>
+
+          {/* Operations dropdown */}
+          <div ref={opsRef}>
+            <DropdownNavInner open={opsOpen} onToggle={() => setOpsOpen(o => !o)} icon={Layers} label="Ops" items={OPS_DROPDOWN} onNavigate={() => setOpsOpen(false)} />
+          </div>
+
+          {/* Reports dropdown */}
+          <div ref={reportRef}>
+            <DropdownNavInner open={reportOpen} onToggle={() => setReportOpen(o => !o)} icon={BarChart3} label="Reports" items={REPORT_DROPDOWN} onNavigate={() => setReportOpen(false)} />
+          </div>
+
+          {/* AI standalone */}
+          <NavLink to="/ai-assistant" style={linkStyle}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><Bot size={14} /> AI</span>
+          </NavLink>
         </div>
       </nav>
       {/* Right cluster */}
@@ -262,6 +316,63 @@ const MenuLink: React.FC<{ icon: React.ElementType; label: string; onClick: () =
     {label}
   </button>
 );
+
+const DropdownNavInner: React.FC<{
+  open: boolean; onToggle: () => void; icon: React.ElementType;
+  label: string; items: { to: string; label: string }[]; onNavigate: () => void;
+}> = ({ open, onToggle, icon: Icon, label, items, onNavigate }) => {
+  const loc = useLocation();
+  const isActive = items.some((it) => loc.pathname === it.to || loc.pathname.startsWith(it.to + '/'));
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        onClick={onToggle}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 4,
+          padding: '6px 8px', borderRadius: 7, border: 'none', cursor: 'pointer',
+          fontSize: '0.74rem', fontWeight: isActive ? 700 : 500,
+          fontFamily: 'inherit',
+          color: isActive ? 'var(--accent-primary)' : 'var(--text-secondary)',
+          background: isActive ? 'var(--accent-glow)' : 'transparent',
+        }}
+        onMouseEnter={(e) => { if (!isActive) e.currentTarget.style.background = 'var(--bg-secondary)'; }}
+        onMouseLeave={(e) => { if (!isActive) e.currentTarget.style.background = 'transparent'; }}
+      >
+        <Icon size={14} />
+        {label}
+        <ChevronDown size={11} style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+      </button>
+      {open && (
+        <div className="animate-fade-in" style={{
+          position: 'absolute', top: 'calc(100% + 4px)', left: 0,
+          minWidth: 180, backgroundColor: 'var(--bg-surface)',
+          border: '1px solid var(--border-light)', borderRadius: 10,
+          boxShadow: 'var(--shadow-lg)', padding: 4, zIndex: 40,
+        }}>
+          {items.map((it) => (
+            <NavLink
+              key={it.to}
+              to={it.to}
+              end={it.to === '/'}
+              onClick={onNavigate}
+              style={({ isActive: a }) => ({
+                display: 'block', padding: '8px 12px', borderRadius: 6,
+                fontSize: '0.82rem', textDecoration: 'none',
+                fontWeight: a ? 700 : 500,
+                color: a ? 'var(--accent-primary)' : 'var(--text-primary)',
+                background: a ? 'var(--accent-glow)' : 'transparent',
+              })}
+              onMouseEnter={(e) => { if (!e.currentTarget.style.background.includes('accent')) e.currentTarget.style.background = 'var(--bg-secondary)'; }}
+              onMouseLeave={(e) => { if (!e.currentTarget.style.background.includes('accent')) e.currentTarget.style.background = 'transparent'; }}
+            >
+              {it.label}
+            </NavLink>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const BellBadge: React.FC = () => {  const { data } = useApi<InventoryReportRow[]>('/reports/inventory');
   const count = (data ?? []).filter((r) => r.stock_status !== 'IN_STOCK').length;

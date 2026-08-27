@@ -63,11 +63,12 @@ public sealed class ProductRepository : IProductRepository
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active
-            FROM products
-            WHERE is_active = 1
-              AND (name LIKE $q OR sku LIKE $q OR barcode LIKE $q)
-            ORDER BY name ASC
+            SELECT DISTINCT p.id, p.sku, p.barcode, p.name, p.mrp, p.cost_price, p.selling_price, p.gst_rate, p.stock_quantity, p.is_active
+            FROM products p
+            LEFT JOIN product_barcodes pb ON pb.product_id = p.id
+            WHERE p.is_active = 1
+              AND (p.name LIKE $q OR p.sku LIKE $q OR p.barcode LIKE $q OR pb.barcode LIKE $q)
+            ORDER BY p.name ASC
             LIMIT $limit
             """;
         command.Parameters.AddWithValue("$q", $"%{query}%");
@@ -157,6 +158,58 @@ public sealed class ProductRepository : IProductRepository
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "DELETE FROM products";
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<int> AdjustStockAsync(Guid productId, int quantityChange, CancellationToken ct = default)
+    {
+        using var connection = _factory.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE products SET stock_quantity = stock_quantity + $change WHERE id = $id RETURNING stock_quantity";
+        command.Parameters.AddWithValue("$id", productId.ToString());
+        command.Parameters.AddWithValue("$change", quantityChange);
+
+        var result = await command.ExecuteScalarAsync(ct);
+        if (result is null || result is DBNull)
+        {
+            throw new InvalidOperationException("Product no longer exists in the local catalog.");
+        }
+
+        return Convert.ToInt32(result);
+    }
+
+    public async Task UpsertBarcodesAsync(IEnumerable<ProductBarcode> barcodes, CancellationToken ct = default)
+    {
+        using var connection = _factory.CreateConnection();
+        using var transaction = connection.BeginTransaction();
+        foreach (var bc in barcodes)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO product_barcodes (id, product_id, barcode, barcode_type, is_primary)
+                VALUES ($id, $pid, $bc, $type, $primary)
+                ON CONFLICT(id) DO UPDATE SET
+                    product_id = excluded.product_id,
+                    barcode = excluded.barcode,
+                    barcode_type = excluded.barcode_type,
+                    is_primary = excluded.is_primary
+                """;
+            command.Parameters.AddWithValue("$id", bc.Id.ToString());
+            command.Parameters.AddWithValue("$pid", bc.ProductId.ToString());
+            command.Parameters.AddWithValue("$bc", bc.Barcode);
+            command.Parameters.AddWithValue("$type", bc.BarcodeType);
+            command.Parameters.AddWithValue("$primary", bc.IsPrimary ? 1 : 0);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+        transaction.Commit();
+    }
+
+    public async Task ClearBarcodesAsync(CancellationToken ct = default)
+    {
+        using var connection = _factory.CreateConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM product_barcodes";
         await command.ExecuteNonQueryAsync(ct);
     }
 

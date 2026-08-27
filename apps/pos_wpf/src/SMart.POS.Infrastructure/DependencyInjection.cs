@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using SMart.POS.Application.Billing;
 using SMart.POS.Application.Cart;
 using SMart.POS.Application.Catalog;
+using SMart.POS.Application.Returns;
 using SMart.POS.Hardware;
 using SMart.POS.Hardware.Printing;
 using SMart.POS.Hardware.Scanners;
@@ -51,6 +52,7 @@ public static class DependencyInjection
         });
 
         services.AddSingleton<BillingService>();
+        services.AddSingleton<ReturnService>();
         services.AddSingleton<SyncEngine>();
         services.AddSingleton<AuthService>();
 

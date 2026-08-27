@@ -3,6 +3,7 @@ using System.Windows.Input;
 using SMart.POS.Application.Billing;
 using SMart.POS.Application.Cart;
 using SMart.POS.Application.Catalog;
+using SMart.POS.Application.Returns;
 using SMart.POS.Domain.Entities;
 using SMart.POS.Hardware;
 
@@ -13,6 +14,7 @@ public sealed class BillingViewModel : ViewModelBase
     private readonly ProductCatalogService _catalog;
     private readonly CartService _cart;
     private readonly BillingService _billing;
+    private readonly ReturnService _returns;
     private readonly IBarcodeScanner _scanner;
 
     private string _searchText = string.Empty;
@@ -28,6 +30,10 @@ public sealed class BillingViewModel : ViewModelBase
     private decimal _lastGrandTotal;
     private int _lastUnits;
     private string _lastPaymentSummary = string.Empty;
+    private bool _isReturnMode;
+    private Product? _returnProduct;
+    private int _returnQuantity = 1;
+    private string _returnReason = string.Empty;
 
     public static readonly string[] PaymentMethods = { "CASH", "UPI", "CARD" };
 
@@ -38,11 +44,13 @@ public sealed class BillingViewModel : ViewModelBase
         ProductCatalogService catalog,
         CartService cart,
         BillingService billing,
+        ReturnService returns,
         IBarcodeScanner scanner)
     {
         _catalog = catalog;
         _cart = cart;
         _billing = billing;
+        _returns = returns;
         _scanner = scanner;
 
         AddItemCommand = new RelayCommand(() => _ = AddItemAsync());
@@ -57,6 +65,10 @@ public sealed class BillingViewModel : ViewModelBase
         IncrementItemCommand = new ParameterRelayCommand(p => { if (p is CartItem item) ChangeQuantity(item, item.Quantity + 1); });
         DecrementItemCommand = new ParameterRelayCommand(p => { if (p is CartItem item) ChangeQuantity(item, item.Quantity - 1); });
         RemoveItemCommand = new ParameterRelayCommand(p => { if (p is CartItem item) RemoveItem(item); });
+        ToggleReturnModeCommand = new RelayCommand(ToggleReturnMode);
+        ProcessReturnCommand = new RelayCommand(() => _ = ProcessReturnAsync());
+        CancelReturnCommand = new RelayCommand(CancelReturn);
+        SelectReturnProductCommand = new ParameterRelayCommand(p => { if (p is Product product) SelectReturnProduct(product); });
 
         _scanner.BarcodeScanned += (_, barcode) => _ = HandleBarcodeAsync(barcode);
         _ = LoadSearchResultsAsync();
@@ -67,6 +79,47 @@ public sealed class BillingViewModel : ViewModelBase
     public ObservableCollection<Product> SearchResults { get; } = new();
 
     public List<HeldBill> HeldBills { get; } = new();
+
+    public bool IsReturnMode
+    {
+        get => _isReturnMode;
+        private set => SetProperty(ref _isReturnMode, value);
+    }
+
+    public Product? ReturnProduct
+    {
+        get => _returnProduct;
+        private set
+        {
+            if (SetProperty(ref _returnProduct, value))
+            {
+                OnPropertyChanged(nameof(ReturnStockText));
+            }
+        }
+    }
+
+    public int ReturnQuantity
+    {
+        get => _returnQuantity;
+        set
+        {
+            var next = Math.Max(1, value);
+            if (SetProperty(ref _returnQuantity, next))
+            {
+                OnPropertyChanged(nameof(ReturnStockText));
+            }
+        }
+    }
+
+    public string ReturnReason
+    {
+        get => _returnReason;
+        set => SetProperty(ref _returnReason, value);
+    }
+
+    public string ReturnStockText => ReturnProduct is null
+        ? "Select a product to return"
+        : $"Current stock: {ReturnProduct.StockQuantity} · After return: {ReturnProduct.StockQuantity + ReturnQuantity}";
 
     public string SearchText
     {
@@ -205,6 +258,10 @@ public sealed class BillingViewModel : ViewModelBase
     public ICommand IncrementItemCommand { get; }
     public ICommand DecrementItemCommand { get; }
     public ICommand RemoveItemCommand { get; }
+    public ICommand ToggleReturnModeCommand { get; }
+    public ICommand ProcessReturnCommand { get; }
+    public ICommand CancelReturnCommand { get; }
+    public ICommand SelectReturnProductCommand { get; }
 
     public async Task HandleBarcodeAsync(string barcode)
     {
@@ -217,6 +274,12 @@ public sealed class BillingViewModel : ViewModelBase
         if (product is null)
         {
             StatusMessage = $"Not found: {barcode}";
+            return;
+        }
+
+        if (IsReturnMode)
+        {
+            SelectReturnProduct(product);
             return;
         }
 
@@ -240,10 +303,35 @@ public sealed class BillingViewModel : ViewModelBase
             product = results[0];
         }
 
+        if (IsReturnMode)
+        {
+            SelectReturnProduct(product);
+            return;
+        }
+
         _cart.Add(product);
         StatusMessage = $"Added {product.Name}";
         SearchText = string.Empty;
         OnCartChanged();
+    }
+
+    public async Task<bool> FindReturnProductAsync(string search, CancellationToken ct = default)
+    {
+        var product = await _catalog.FindByBarcodeAsync(search, ct);
+        if (product is null)
+        {
+            var results = await _catalog.SearchAsync(search, limit: 1, ct);
+            product = results.FirstOrDefault();
+        }
+
+        if (product is null)
+        {
+            StatusMessage = $"No product for '{search}'";
+            return false;
+        }
+
+        SelectReturnProduct(product);
+        return true;
     }
 
     public void AddToCart(Product product)
@@ -251,6 +339,77 @@ public sealed class BillingViewModel : ViewModelBase
         _cart.Add(product);
         StatusMessage = $"Added {product.Name}";
         OnCartChanged();
+    }
+
+    public void ToggleReturnMode()
+    {
+        if (IsReturnMode)
+        {
+            CancelReturn();
+            return;
+        }
+
+        if (!_cart.IsEmpty)
+        {
+            StatusMessage = "Finish or clear the current bill before starting a return.";
+            return;
+        }
+
+        IsReturnMode = true;
+        SearchText = string.Empty;
+        ReturnProduct = null;
+        ReturnQuantity = 1;
+        ReturnReason = string.Empty;
+        StatusMessage = "Return mode: scan or search the item to add it back to stock.";
+        FocusRequested?.Invoke();
+    }
+
+    public void SelectReturnProduct(Product product)
+    {
+        ReturnProduct = product;
+        ReturnQuantity = 1;
+        SearchText = string.Empty;
+        StatusMessage = $"Return selected: {product.Name}. Set quantity and confirm.";
+    }
+
+    public async Task ProcessReturnAsync()
+    {
+        if (!IsReturnMode || ReturnProduct is null)
+        {
+            StatusMessage = "Scan or select a product first.";
+            return;
+        }
+
+        try
+        {
+            var product = ReturnProduct;
+            var newStock = await _returns.ProcessDirectReturnAsync(
+                product,
+                ReturnQuantity,
+                string.IsNullOrWhiteSpace(ReturnReason) ? null : ReturnReason.Trim());
+
+            StatusMessage = $"Return completed: {ReturnQuantity} × {product.Name}. Stock is now {newStock}.";
+            ReturnProduct = null;
+            ReturnQuantity = 1;
+            ReturnReason = string.Empty;
+            SearchText = string.Empty;
+            FocusRequested?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Return failed: {ex.Message}";
+        }
+    }
+
+    public void CancelReturn()
+    {
+        IsReturnMode = false;
+        ReturnProduct = null;
+        ReturnQuantity = 1;
+        ReturnReason = string.Empty;
+        SearchText = string.Empty;
+        StatusMessage = "Sale mode ready.";
+        FocusRequested?.Invoke();
     }
 
     public void ChangeQuantity(CartItem item, int quantity)

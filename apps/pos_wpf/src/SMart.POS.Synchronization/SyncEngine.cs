@@ -134,6 +134,19 @@ public sealed class SyncEngine
 
         await _products.UpsertManyAsync(products, ct);
         StatusChanged?.Invoke(this, $"Catalog updated: {products.Count()} products.");
+
+        // Also pull barcodes so multi-barcode search works offline.
+        var dtoBarcodes = await _api.FetchBarcodesAsync(ct);
+        if (dtoBarcodes is not null && dtoBarcodes.Count > 0)
+        {
+            var barcodes = dtoBarcodes.Select(b => new ProductBarcode(
+                b.Id, b.ProductId, b.Barcode,
+                string.IsNullOrEmpty(b.BarcodeType) ? "EAN13" : b.BarcodeType,
+                b.IsPrimary)).ToList();
+            await _products.ClearBarcodesAsync(ct);
+            await _products.UpsertBarcodesAsync(barcodes, ct);
+            StatusChanged?.Invoke(this, $"Barcodes synced: {barcodes.Count} barcode(s).");
+        }
     }
 
     private static Dictionary<string, object> ToEnvelope(SyncQueueItem item)

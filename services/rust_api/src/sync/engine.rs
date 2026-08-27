@@ -45,6 +45,7 @@ pub async fn process_sync_envelope(
             .map(|dt| dt.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now());
 
+        let aggregate_type = if event.event_type == "DIRECT_RETURN" { "RETURN" } else { "SALE" };
         sqlx::query(
             r#"
             INSERT INTO sync_events (id, event_type, device_id, aggregate_type, aggregate_id, payload, occurred_at, status)
@@ -54,7 +55,7 @@ pub async fn process_sync_envelope(
         .bind(sync_event_id)
         .bind(&event.event_type)
         .bind(&event.device_id)
-        .bind("SALE")
+        .bind(aggregate_type)
         .bind(&event.event_id)
         .bind(&event.payload)
         .bind(occurred_dt)
@@ -108,6 +109,42 @@ pub async fn process_sync_envelope(
             }
 
             processed += 1;
+        } else if event.event_type == "DIRECT_RETURN" {
+            let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+
+            let outcome = match handle_direct_return_event(&mut tx, &event.payload).await {
+                Ok(outcome) => outcome,
+                Err(err) => {
+                    tracing::error!("Failed to process direct return {}: {}", event.event_id, err);
+                    sqlx::query("UPDATE sync_events SET status = 'failed' WHERE id = $1")
+                        .bind(sync_event_id)
+                        .execute(pool)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    continue;
+                }
+            };
+
+            tx.commit().await.map_err(|e| e.to_string())?;
+            sqlx::query("UPDATE sync_events SET status = 'processed', processed_at = now() WHERE id = $1")
+                .bind(sync_event_id)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            publish(state, "RETURN_CREATED", serde_json::json!({
+                "return_id": outcome.return_id,
+                "product_id": outcome.product_id,
+                "sku": outcome.sku,
+                "quantity": outcome.quantity,
+            }));
+            publish(state, "STOCK_UPDATED", serde_json::json!({
+                "product_id": outcome.product_id,
+                "sku": outcome.sku,
+                "new_stock": outcome.new_stock,
+            }));
+
+            processed += 1;
         } else {
             processed += 1;
         }
@@ -118,6 +155,67 @@ pub async fn process_sync_envelope(
         processed,
         skipped_duplicates: skipped,
         status: "success".to_string(),
+    })
+}
+
+struct DirectReturnOutcome {
+    return_id: Uuid,
+    product_id: Uuid,
+    sku: String,
+    quantity: i32,
+    new_stock: i32,
+}
+
+async fn handle_direct_return_event(
+    tx: &mut Transaction<'_, Postgres>,
+    payload: &Value,
+) -> Result<DirectReturnOutcome, String> {
+    let return_id = payload["return_id"]
+        .as_str()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| "DIRECT_RETURN is missing a valid return_id".to_string())?;
+    let product_id = payload["product_id"]
+        .as_str()
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| "DIRECT_RETURN is missing a valid product_id".to_string())?;
+    let quantity = payload["quantity"].as_i64().unwrap_or(0) as i32;
+    if quantity <= 0 {
+        return Err("DIRECT_RETURN quantity must be greater than zero".to_string());
+    }
+
+    let updated: Option<(String, i32)> = sqlx::query_as(
+        "UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2 RETURNING sku, stock_quantity",
+    )
+    .bind(quantity)
+    .bind(product_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| format!("Restock returned product error: {e}"))?;
+
+    let (sku, new_stock) = updated.ok_or_else(|| "Returned product was not found".to_string())?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO inventory_transactions
+            (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
+        VALUES ($1, 'RETURN', 'DIRECT_RETURN', $2, $3, $4, $5)
+        "#,
+    )
+    .bind(product_id)
+    .bind(return_id)
+    .bind(quantity)
+    .bind(new_stock - quantity)
+    .bind(new_stock)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| format!("Direct return ledger insert error: {e}"))?;
+
+    Ok(DirectReturnOutcome {
+        return_id,
+        product_id,
+        sku,
+        quantity,
+        new_stock,
     })
 }
 

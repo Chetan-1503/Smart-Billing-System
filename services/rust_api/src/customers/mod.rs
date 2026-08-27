@@ -17,7 +17,7 @@ use crate::config::AppState;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/customers", get(list_customers).post(create_customer))
-        .route("/customers/{id}", get(get_customer))
+        .route("/customers/{id}", get(get_customer).put(update_customer).delete(delete_customer))
         .route("/customers/{id}/transactions", get(list_customer_transactions))
 }
 
@@ -138,4 +138,49 @@ pub async fn list_customer_transactions(
     .await?;
 
     Ok(ApiResponse::list(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateCustomerRequest {
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+}
+
+pub async fn update_customer(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateCustomerRequest>,
+) -> Result<Json<ApiResponse<Customer>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let row = sqlx::query_as::<_, Customer>(&format!(
+        r#"UPDATE customers SET name = COALESCE($2, name), phone = COALESCE($3, phone), email = COALESCE($4, email), address = COALESCE($5, address), gstin = COALESCE($6, gstin), updated_at = now() WHERE id = $1 RETURNING {CUSTOMER_COLUMNS}"#
+    ))
+    .bind(id)
+    .bind(&req.name)
+    .bind(&req.phone)
+    .bind(&req.email)
+    .bind(&req.address)
+    .bind(&req.gstin)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Customer not found".to_string()))?;
+    Ok(ApiResponse::ok_with_message(row, "Customer updated"))
+}
+
+pub async fn delete_customer(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let result = sqlx::query("UPDATE customers SET is_active = FALSE, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("Customer not found".to_string()));
+    }
+    Ok(crate::common::response::ok_message("Customer deactivated"))
 }

@@ -1,8 +1,7 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using SMart.POS.Infrastructure;
-using SMart.POS.LocalDatabase;
-using SMart.POS.Synchronization;
+using SMart.POS.LocalDatabase;using SMart.POS.Synchronization;
 using SMart.POS.Theming;
 using SMart.POS.ViewModels;
 
@@ -17,6 +16,9 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         ThemeService.ApplySaved();
+
+        // Bring the API + admin panel up in the background (no-ops if already running).
+        System.Threading.Tasks.Task.Run(() => BackendLauncher.LaunchAll());
 
         var services = new ServiceCollection();
         services.AddPosServices();

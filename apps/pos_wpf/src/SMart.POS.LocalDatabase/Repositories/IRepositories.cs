@@ -11,7 +11,12 @@ public interface IProductRepository
     Task UpsertAsync(Product product, CancellationToken ct = default);
     Task UpsertManyAsync(IEnumerable<Product> products, CancellationToken ct = default);
     Task ClearAsync(CancellationToken ct = default);
+    Task<int> AdjustStockAsync(Guid productId, int quantityChange, CancellationToken ct = default);
+    Task UpsertBarcodesAsync(IEnumerable<ProductBarcode> barcodes, CancellationToken ct = default);
+    Task ClearBarcodesAsync(CancellationToken ct = default);
 }
+
+public record ProductBarcode(Guid Id, Guid ProductId, string Barcode, string BarcodeType, bool IsPrimary);
 
 public interface ISaleRepository
 {

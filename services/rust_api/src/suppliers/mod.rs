@@ -17,7 +17,7 @@ use crate::config::AppState;
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/suppliers", get(list_suppliers).post(create_supplier))
-        .route("/suppliers/{id}", get(get_supplier))
+        .route("/suppliers/{id}", get(get_supplier).put(update_supplier).delete(delete_supplier))
         .route("/suppliers/{id}/payments", get(list_supplier_payments).post(record_supplier_payment))
 }
 
@@ -202,4 +202,51 @@ pub async fn list_supplier_payments(
     .await?;
 
     Ok(ApiResponse::list(payments))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSupplierRequest {
+    pub name: Option<String>,
+    pub contact_person: Option<String>,
+    pub phone: Option<String>,
+    pub email: Option<String>,
+    pub address: Option<String>,
+    pub gstin: Option<String>,
+}
+
+pub async fn update_supplier(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<UpdateSupplierRequest>,
+) -> Result<Json<ApiResponse<Supplier>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let row = sqlx::query_as::<_, Supplier>(&format!(
+        r#"UPDATE suppliers SET name = COALESCE($2, name), contact_person = COALESCE($3, contact_person), phone = COALESCE($4, phone), email = COALESCE($5, email), address = COALESCE($6, address), gstin = COALESCE($7, gstin), updated_at = now() WHERE id = $1 RETURNING {SUPPLIER_COLUMNS}"#
+    ))
+    .bind(id)
+    .bind(&req.name)
+    .bind(&req.contact_person)
+    .bind(&req.phone)
+    .bind(&req.email)
+    .bind(&req.address)
+    .bind(&req.gstin)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Supplier not found".to_string()))?;
+    Ok(ApiResponse::ok_with_message(row, "Supplier updated"))
+}
+
+pub async fn delete_supplier(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let result = sqlx::query("UPDATE suppliers SET is_active = FALSE, updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("Supplier not found".to_string()));
+    }
+    Ok(crate::common::response::ok_message("Supplier deactivated"))
 }

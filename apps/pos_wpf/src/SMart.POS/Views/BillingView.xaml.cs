@@ -158,6 +158,173 @@ public partial class BillingView : UserControl
 
     private void RecentBills_Click(object sender, RoutedEventArgs e) => ShowRecentBills();
 
+    private void Return_Click(object sender, RoutedEventArgs e) => ShowDirectReturnDialog();
+
+    public void ShowDirectReturnDialog()
+    {
+        var vm = _vm;
+        if (vm is null)
+        {
+            return;
+        }
+
+        if (vm.Items.Any())
+        {
+            vm.StatusMessage = "Finish or clear the current bill before starting a return.";
+            return;
+        }
+
+        vm.ToggleReturnMode();
+
+        var dlg = new Window
+        {
+            Title = "DIRECT ITEM RETURN",
+            Width = 520,
+            Height = 390,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = Window.GetWindow(this),
+            Background = (Brush)FindResource("BgBase"),
+            ResizeMode = ResizeMode.NoResize,
+        };
+
+        var host = new StackPanel { Margin = new Thickness(20) };
+        dlg.Content = host;
+        host.Children.Add(new TextBlock
+        {
+            Text = "Scan or search the returned product. No bill number is required.",
+            Foreground = (Brush)FindResource("TextSecondary"),
+            FontSize = 13,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
+        var search = new TextBox
+        {
+            Style = (Style)FindResource("DarkTextBox"),
+            FontSize = 15,
+            Height = 38,
+            Tag = "Barcode or product name",
+        };
+        host.Children.Add(search);
+
+        var find = new Button
+        {
+            Content = "FIND PRODUCT",
+            Style = (Style)FindResource("BtnPrimary"),
+            Margin = new Thickness(0, 8, 0, 12),
+            Padding = new Thickness(14, 8, 14, 8),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        host.Children.Add(find);
+
+        var selected = new TextBlock
+        {
+            Foreground = (Brush)FindResource("TextPrimary"),
+            FontSize = 14,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        host.Children.Add(selected);
+
+        var qtyGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        qtyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        host.Children.Add(qtyGrid);
+
+        var qty = new TextBox
+        {
+            Text = "1",
+            Style = (Style)FindResource("DarkTextBox"),
+            FontSize = 15,
+        };
+        qtyGrid.Children.Add(qty);
+        Grid.SetColumn(qty, 0);
+
+        var reason = new TextBox
+        {
+            Style = (Style)FindResource("DarkTextBox"),
+            FontSize = 13,
+            Tag = "Reason (optional)",
+        };
+        qtyGrid.Children.Add(reason);
+        Grid.SetColumn(reason, 2);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        host.Children.Add(actions);
+        var cancel = new Button
+        {
+            Content = "CANCEL",
+            Style = (Style)FindResource("BtnGhost"),
+            Padding = new Thickness(16, 8, 16, 8),
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        var process = new Button
+        {
+            Content = "ADD BACK TO STOCK",
+            Style = (Style)FindResource("BtnPrimary"),
+            Padding = new Thickness(16, 8, 16, 8),
+            IsEnabled = false,
+        };
+        actions.Children.Add(cancel);
+        actions.Children.Add(process);
+
+        async Task FindAsync()
+        {
+            if (await vm.FindReturnProductAsync(search.Text))
+            {
+                selected.Text = $"Selected: {vm.ReturnProduct?.Name}\nSKU: {vm.ReturnProduct?.Sku} · Current stock: {vm.ReturnProduct?.StockQuantity}";
+                process.IsEnabled = true;
+                qty.Focus();
+                qty.SelectAll();
+            }
+            else
+            {
+                selected.Text = vm.StatusMessage;
+                process.IsEnabled = false;
+            }
+        }
+
+        find.Click += async (_, _) => await FindAsync();
+        search.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                await FindAsync();
+            }
+        };
+        cancel.Click += (_, _) =>
+        {
+            vm.CancelReturn();
+            dlg.Close();
+        };
+        process.Click += async (_, _) =>
+        {
+            if (!int.TryParse(qty.Text, out var quantity) || quantity <= 0)
+            {
+                selected.Text = "Enter a valid quantity greater than zero.";
+                return;
+            }
+
+            vm.ReturnQuantity = quantity;
+            vm.ReturnReason = reason.Text;
+            await vm.ProcessReturnAsync();
+            if (vm.ReturnProduct is null)
+            {
+                dlg.Close();
+            }
+        };
+
+        dlg.Closed += (_, _) =>
+        {
+            if (vm.IsReturnMode)
+            {
+                vm.CancelReturn();
+            }
+        };
+        dlg.ShowDialog();
+    }
+
     private void Logout_Click(object sender, RoutedEventArgs e)
     {
         if (Window.GetWindow(this) is MainWindow owner)

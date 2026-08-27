@@ -18,6 +18,14 @@ import { InsightsPage } from './pages/InsightsPage';
 import { PLPage } from './pages/PLPage';
 import { BackupsPage } from './pages/BackupsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { CategoriesPage } from './pages/CategoriesPage';
+import { BrandsPage } from './pages/BrandsPage';
+import { UnitsPage } from './pages/UnitsPage';
+import { TaxConfigPage } from './pages/TaxConfigPage';
+import { BarcodeManagePage } from './pages/BarcodeManagePage';
+import { PurchaseReturnPage } from './pages/PurchaseReturnPage';
+import { SalesReturnPage } from './pages/SalesReturnPage';
+import { AIAssistantPage } from './pages/AIAssistantPage';
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode, requireAdmin?: boolean }> = ({ children, requireAdmin }) => {
   const { user, isLoading } = useAuth();
@@ -54,6 +62,14 @@ const AppRoutes = () => {
         <Route path="audit" element={<AuditPage />} />
         <Route path="insights" element={<InsightsPage />} />
         <Route path="pl" element={<PLPage />} />
+        <Route path="categories" element={<CategoriesPage />} />
+        <Route path="brands" element={<BrandsPage />} />
+        <Route path="units" element={<UnitsPage />} />
+        <Route path="tax-config" element={<TaxConfigPage />} />
+        <Route path="barcodes" element={<BarcodeManagePage />} />
+        <Route path="purchase-returns" element={<PurchaseReturnPage />} />
+        <Route path="sales-returns" element={<SalesReturnPage />} />
+        <Route path="ai-assistant" element={<AIAssistantPage />} />
         
         <Route path="users" element={<ProtectedRoute requireAdmin><UsersPage /></ProtectedRoute>} />
         <Route path="backups" element={<ProtectedRoute requireAdmin><BackupsPage /></ProtectedRoute>} />
