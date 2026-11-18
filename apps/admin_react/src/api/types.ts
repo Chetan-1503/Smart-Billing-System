@@ -5,10 +5,7 @@ export interface ApiResponse<T> {
   data: T;
   count?: number;
   message?: string;
-}
-
-export interface ApiError {
-  error: { type: string; message: string };
+  error?: { type: string; message: string };
 }
 
 /* ─── Auth ─── */
@@ -41,26 +38,6 @@ export interface User {
   created_at: string;
 }
 
-export interface CreateUserRequest {
-  username: string;
-  password: string;
-  full_name?: string;
-  email?: string;
-  phone?: string;
-  role?: string;
-  store_id?: string;
-}
-
-export interface UpdateUserRequest {
-  full_name?: string;
-  email?: string;
-  phone?: string;
-  role?: string;
-  store_id?: string;
-  is_active?: boolean;
-  password?: string;
-}
-
 /* ─── Products ─── */
 
 export interface Product {
@@ -73,6 +50,8 @@ export interface Product {
   selling_price: number;
   gst_rate: number;
   stock_quantity: number;
+  is_weighted: boolean;
+  quantity_precision: number;
   is_active: boolean;
   created_at: string;
 }
@@ -86,6 +65,8 @@ export interface CreateProductRequest {
   selling_price?: number;
   gst_rate?: number;
   stock_quantity?: number;
+  is_weighted?: boolean;
+  quantity_precision?: number;
 }
 
 export interface UpdateProductRequest {
@@ -96,6 +77,8 @@ export interface UpdateProductRequest {
   barcode?: string;
   gst_rate?: number;
   is_active?: boolean;
+  is_weighted?: boolean;
+  quantity_precision?: number;
 }
 
 /* ─── Sales / Billing ─── */
@@ -107,6 +90,7 @@ export interface Sale {
   cashier_id: string;
   customer_name: string | null;
   customer_phone: string | null;
+  customer_id: string | null;
   subtotal: number;
   tax_amount: number;
   discount_amount: number;
@@ -155,13 +139,6 @@ export interface InventoryStock {
   stock_status: string;
 }
 
-export interface InventoryAdjustRequest {
-  product_id: string;
-  adjustment_qty: number;
-  reason: string;
-  adjusted_by: string;
-}
-
 /* ─── Purchases ─── */
 
 export interface Purchase {
@@ -192,14 +169,6 @@ export interface PurchaseResponse {
   items: PurchaseItem[];
 }
 
-export interface CreatePurchaseRequest {
-  purchase_no: string;
-  supplier_id: string;
-  store_id: string;
-  discount_amount?: number;
-  items: { product_id: string; quantity_ordered: number; unit_cost: number; gst_rate?: number }[];
-}
-
 /* ─── Suppliers ─── */
 
 export interface Supplier {
@@ -216,15 +185,6 @@ export interface Supplier {
   created_at: string;
 }
 
-export interface CreateSupplierRequest {
-  name: string;
-  contact_person?: string;
-  phone?: string;
-  email?: string;
-  address?: string;
-  gstin?: string;
-}
-
 export interface SupplierPayment {
   id: string;
   supplier_id: string;
@@ -234,14 +194,6 @@ export interface SupplierPayment {
   payment_method: string;
   reference: string | null;
   paid_at: string;
-}
-
-export interface RecordSupplierPaymentRequest {
-  amount: number;
-  payment_method?: string;
-  purchase_id?: string;
-  reference?: string;
-  recorded_by?: string;
 }
 
 /* ─── Customers ─── */
@@ -256,16 +208,10 @@ export interface Customer {
   gstin: string | null;
   loyalty_points: number;
   total_purchases: number;
+  balance: number;
+  credit_limit: number | null;
   is_active: boolean;
   created_at: string;
-}
-
-export interface CreateCustomerRequest {
-  name: string;
-  phone?: string;
-  email?: string;
-  address?: string;
-  gstin?: string;
 }
 
 export interface CustomerTransaction {
@@ -294,21 +240,6 @@ export interface ReturnRecord {
   created_at: string;
 }
 
-export interface ReturnItem {
-  id: string;
-  return_id: string;
-  product_id: string;
-  quantity: number;
-  unit_price: number;
-  line_total: number;
-  reason: string | null;
-}
-
-export interface ReturnResponse {
-  return_record: ReturnRecord;
-  items: ReturnItem[];
-}
-
 /* ─── Expenses ─── */
 
 export interface Expense {
@@ -322,15 +253,6 @@ export interface Expense {
   receipt_reference: string | null;
   recorded_by: string | null;
   created_at: string;
-}
-
-export interface CreateExpenseRequest {
-  category: string;
-  description: string;
-  amount: number;
-  expense_date?: string;
-  payment_method?: string;
-  receipt_reference?: string;
 }
 
 export interface CategoryTotal {
@@ -611,4 +533,119 @@ export interface AIAction {
   label: string;
   params: Record<string, unknown>;
   dangerous?: boolean;
+}
+
+/* ─── Registers / Cash Reconciliation ─── */
+
+export type RegisterStatus = 'OPEN' | 'CLOSED' | 'RECONCILED';
+
+export interface RegisterSession {
+  id: string;
+  session_no: string;
+  store_id: string | null;
+  terminal_id: string | null;
+  cashier_id: string | null;
+  opened_at: string;
+  opening_cash: number;
+  closed_at: string | null;
+  closing_cash: number | null;
+  expected_cash: number | null;
+  variance: number | null;
+  status: RegisterStatus;
+  opened_by: string | null;
+  closed_by: string | null;
+  reconciled_by: string | null;
+  reconciled_at: string | null;
+  notes: string | null;
+}
+
+export interface ExpectedBreakdown {
+  opening_cash: number;
+  cash_sales: number;
+  cash_refunds: number;
+  cash_expenses: number;
+  cash_supplier_payments: number;
+  net_cash_movements: number;
+  expected_cash: number;
+  counted_cash: number;
+  variance: number;
+}
+
+export interface RegisterDetail {
+  session: RegisterSession;
+  breakdown: ExpectedBreakdown;
+  movements: CashMovement[];
+}
+
+export interface CashMovement {
+  id: string;
+  session_id: string;
+  movement_type: 'CASH_IN' | 'CASH_OUT' | 'WITHDRAWAL' | 'EXPENSE' | 'SUPPLIER_PAYMENT' | 'REFUND' | 'OTHER_IN' | 'OTHER_OUT';
+  amount: number;
+  reference_type: string | null;
+  reference_id: string | null;
+  note: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+/* ─── Inventory movement ledger & batches ─── */
+
+export interface LedgerReportRow {
+  id: string;
+  created_at: string;
+  transaction_type: string;
+  reference_type: string;
+  reference_id: string;
+  product_id: string | null;
+  sku: string;
+  product_name: string;
+  batch_no: string | null;
+  quantity_change: number;
+  quantity_before: number;
+  quantity_after: number;
+  performed_by: string | null;
+}
+
+export interface BatchReportRow {
+  batch_id: string;
+  product_id: string;
+  sku: string;
+  product_name: string;
+  batch_no: string;
+  quantity_on_hand: number;
+  cost_price: number | null;
+  mrp: number | null;
+  expiry_date: string | null;
+  days_to_expiry: number | null;
+  batch_status: 'VALID' | 'EXPIRING_SOON' | 'EXPIRED' | 'EMPTY';
+}
+
+/* ─── Supplier ledger ─── */
+
+export interface SupplierTransaction {
+  id: string;
+  supplier_id: string;
+  transaction_type: 'PURCHASE' | 'PAYMENT' | 'PURCHASE_RETURN';
+  amount: number;
+  balance_after: number;
+  reference_type: string | null;
+  reference_id: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+/* ─── Sync diagnostics ─── */
+
+export interface SyncLogEntry {
+  id: string;
+  event_type: string;
+  device_id: string;
+  aggregate_type: string;
+  aggregate_id: string;
+  occurred_at: string;
+  status: 'pending' | 'processed' | 'failed';
+  error_detail: string | null;
+  retry_count: number;
+  processed_at: string | null;
 }

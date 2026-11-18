@@ -18,6 +18,7 @@ mod products;
 mod purchase_returns;
 mod purchases;
 mod realtime;
+mod registers;
 mod reports;
 mod returns;
 mod suppliers;
@@ -89,6 +90,7 @@ async fn main() {
         .merge(barcodes::router())
         .merge(reports::router())
         .merge(sync::router())
+        .merge(registers::router())
         .merge(realtime::router())
         .merge(audit::router())
         .merge(analytics::router())

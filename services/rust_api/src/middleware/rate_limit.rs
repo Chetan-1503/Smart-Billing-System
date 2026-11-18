@@ -1,6 +1,6 @@
 use axum::{
     extract::{ConnectInfo, Request},
-    http::{HeaderName, HeaderValue, StatusCode},
+    http::{HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -66,6 +66,5 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     headers.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
     headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
     headers.insert("Referrer-Policy", HeaderValue::from_static("no-referrer"));
-    let _ = HeaderName::from_static("x-security-applied");
     res
 }

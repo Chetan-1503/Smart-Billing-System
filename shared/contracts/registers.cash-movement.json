@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Cash movement",
+  "description": "Explicit cash-in/cash-out movements logged inside an OPEN register session. Feed the expected-cash engine.",
+  "endpoints": {
+    "create": { "method": "POST", "path": "/registers/{id}/cash-movements", "body": "CashMovementRequest", "auth": "ANY_AUTHENTICATED" }
+  },
+  "definitions": {
+    "movement_type_enum": ["CASH_IN", "CASH_OUT", "WITHDRAWAL", "EXPENSE", "SUPPLIER_PAYMENT", "REFUND", "OTHER_IN", "OTHER_OUT"],
+    "CashMovementRequest": {
+      "type": "object",
+      "required": ["movement_type", "amount"],
+      "properties": {
+        "movement_type": { "$ref": "#/definitions/movement_type_enum" },
+        "amount": { "type": "number", "exclusiveMinimum": 0, "description": "Always positive on the wire; semantics come from the type." },
+        "reference_type": { "type": ["string", "null"], "description": "e.g. EXPENSE, SUPPLIER_PAYMENT, RETURN." },
+        "reference_id": { "type": ["string", "null"], "format": "uuid" },
+        "note": { "type": ["string", "null"] }
+      }
+    },
+    "CashMovement": {
+      "type": "object",
+      "required": ["id", "session_id", "movement_type", "amount", "created_at"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "session_id": { "type": "string", "format": "uuid" },
+        "movement_type": { "$ref": "#/definitions/movement_type_enum" },
+        "amount": { "type": "number", "description": "NUMERIC(12,2), CHECK (amount > 0)." },
+        "reference_type": { "type": ["string", "null"] },
+        "reference_id": { "type": ["string", "null"], "format": "uuid" },
+        "note": { "type": ["string", "null"] },
+        "created_by": { "type": ["string", "null"], "format": "uuid" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  },
+  "invariants": [
+    "Only allowed while the session is OPEN.",
+    "CASH_IN/OTHER_IN increase expected cash; CASH_OUT/WITHDRAWAL/EXPENSE/SUPPLIER_PAYMENT/REFUND/OTHER_OUT decrease it."
+  ]
+}

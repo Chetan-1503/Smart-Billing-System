@@ -91,13 +91,6 @@
                     </ToggleButton>
                 </Grid>
 
-                <!-- Remember me (visual preference) -->
-                <CheckBox x:Name="RememberMe"
-                          Content="Remember me"
-                          FontSize="12.5"
-                          Foreground="{DynamicResource TextSecondary}"
-                          Margin="2,14,0,0" />
-
                 <TextBlock Text="{Binding Message}"
                            Foreground="{DynamicResource Danger}"
                            FontSize="13"

@@ -41,7 +41,7 @@ pub struct PurchaseReturnItem {
     pub purchase_return_id: Uuid,
     pub purchase_item_id: Option<Uuid>,
     pub product_id: Uuid,
-    pub quantity: i32,
+    pub quantity: f64,
     pub unit_cost: f64,
     pub line_total: f64,
     pub reason: Option<String>,
@@ -67,7 +67,7 @@ pub struct CreatePurchaseReturnRequest {
 pub struct CreatePurchaseReturnItem {
     pub product_id: Uuid,
     pub purchase_item_id: Option<Uuid>,
-    pub quantity: i32,
+    pub quantity: f64,
     pub unit_cost: f64,
     pub reason: Option<String>,
 }
@@ -78,7 +78,7 @@ pub async fn list_purchase_returns(
     let pool = require_pool(&state.pool)?;
 
     let returns = sqlx::query_as::<_, PurchaseReturn>(
-        "SELECT id, return_no, purchase_id, supplier_id, return_type, grand_total, reason, processed_by, created_at FROM purchase_returns ORDER BY created_at DESC",
+        "SELECT id, return_no, purchase_id, supplier_id, return_type, grand_total::float8 AS grand_total, reason, processed_by, created_at FROM purchase_returns ORDER BY created_at DESC",
     )
     .fetch_all(pool)
     .await?;
@@ -93,7 +93,7 @@ pub async fn get_purchase_return(
     let pool = require_pool(&state.pool)?;
 
     let pr = sqlx::query_as::<_, PurchaseReturn>(
-        "SELECT id, return_no, purchase_id, supplier_id, return_type, grand_total, reason, processed_by, created_at FROM purchase_returns WHERE id = $1",
+        "SELECT id, return_no, purchase_id, supplier_id, return_type, grand_total::float8 AS grand_total, reason, processed_by, created_at FROM purchase_returns WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -101,7 +101,7 @@ pub async fn get_purchase_return(
     .ok_or_else(|| AppError::NotFound("Purchase return not found".to_string()))?;
 
     let items = sqlx::query_as::<_, PurchaseReturnItem>(
-        "SELECT id, purchase_return_id, purchase_item_id, product_id, quantity, unit_cost, line_total, reason FROM purchase_return_items WHERE purchase_return_id = $1",
+        "SELECT id, purchase_return_id, purchase_item_id, product_id, quantity, unit_cost::float8 AS unit_cost, line_total::float8 AS line_total, reason FROM purchase_return_items WHERE purchase_return_id = $1",
     )
     .bind(id)
     .fetch_all(pool)
@@ -130,11 +130,11 @@ pub async fn create_purchase_return(
 
     let mut grand_total: f64 = 0.0;
     let tax_total: f64 = 0.0;
-    let mut line_items: Vec<(Uuid, Option<Uuid>, Uuid, i32, f64, f64, Option<String>)> =
+    let mut line_items: Vec<(Uuid, Option<Uuid>, Uuid, f64, f64, f64, Option<String>)> =
         Vec::with_capacity(req.items.len());
 
     for item in &req.items {
-        let line_total = item.quantity as f64 * item.unit_cost;
+        let line_total = item.quantity * item.unit_cost;
         grand_total += line_total;
         line_items.push((
             Uuid::new_v4(),
@@ -167,8 +167,8 @@ pub async fn create_purchase_return(
     .execute(&mut *tx)
     .await?;
 
-    let items: Vec<PurchaseReturnItem> = Vec::with_capacity(req.items.len());
-    let mut stock_updates: Vec<(Uuid, i32)> = Vec::with_capacity(req.items.len());
+    let mut items: Vec<PurchaseReturnItem> = Vec::with_capacity(line_items.len());
+    let mut stock_updates: Vec<(Uuid, f64)> = Vec::with_capacity(req.items.len());
 
     for (item_id, purchase_item_id, product_id, quantity, unit_cost, line_total, reason) in &line_items {
         sqlx::query(
@@ -188,46 +188,61 @@ pub async fn create_purchase_return(
         .execute(&mut *tx)
         .await?;
 
-        // Deduct returned stock from inventory
-        let updated: Option<(Uuid, i32)> = sqlx::query_as(
-            "UPDATE products SET stock_quantity = stock_quantity - $1 WHERE id = $2 AND stock_quantity >= $1 RETURNING id, stock_quantity",
-        )
-        .bind(quantity)
-        .bind(product_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        items.push(PurchaseReturnItem {
+            id: *item_id,
+            purchase_return_id: pr_id,
+            purchase_item_id: *purchase_item_id,
+            product_id: *product_id,
+            quantity: *quantity,
+            unit_cost: *unit_cost,
+            line_total: *line_total,
+            reason: reason.clone(),
+        });
 
-        if let Some((pid, new_stock)) = updated {
-            stock_updates.push((pid, new_stock));
-        } else {
-            return Err(AppError::Conflict(format!(
-                "Insufficient stock for product {} — cannot return {} units",
-                product_id, quantity
-            )));
-        }
-
-        // Inventory ledger entry
-        sqlx::query(
-            r#"
-            INSERT INTO inventory_transactions
-                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
-            SELECT id, 'PURCHASE_RETURN', 'PURCHASE_RETURN', $1, -$2, stock_quantity + $2, stock_quantity
-            FROM products WHERE id = $3
-            "#,
+        // Deduct returned stock through FEFO batch lanes.
+        let (_, new_stock) = crate::inventory::fefo::deduct_fefo(
+            &mut tx,
+            *product_id,
+            *quantity,
+            "PURCHASE_RETURN",
+            "PURCHASE_RETURN",
+            pr_id,
+            processed_by,
         )
-        .bind(pr_id)
-        .bind(quantity)
-        .bind(product_id)
-        .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|e| {
+            if e.contains("insufficient stock") {
+                AppError::Conflict(format!(
+                    "Insufficient stock for product {} — cannot return {} units",
+                    product_id, quantity
+                ))
+            } else {
+                AppError::Internal(e)
+            }
+        })?;
+
+        stock_updates.push((*product_id, new_stock));
     }
 
-    // Reduce supplier outstanding
+    // Reduce supplier outstanding and post the credit to the running ledger.
     sqlx::query(
         "UPDATE suppliers SET outstanding_amount = GREATEST(0, outstanding_amount - $1), updated_at = now() WHERE id = $2",
     )
     .bind(grand_total)
     .bind(req.supplier_id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO supplier_transactions
+            (supplier_id, transaction_type, amount, balance_after, reference_type, reference_id)
+        VALUES ($1, 'PURCHASE_RETURN', -$2, (SELECT outstanding_amount FROM suppliers WHERE id = $1), 'PURCHASE_RETURN', $3)
+        "#,
+    )
+    .bind(req.supplier_id)
+    .bind(grand_total)
+    .bind(pr_id)
     .execute(&mut *tx)
     .await?;
 

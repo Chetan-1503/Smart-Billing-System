@@ -86,9 +86,14 @@ export const DashboardPage: React.FC = () => {
 
   const [tab, setTab] = useState<'ALL' | 'CASH' | 'UPI'>('ALL');
 
-  // KPI computations
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const ydayStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  // KPI computations — capture "today" once per mount (keeps render pure)
+  const { todayStr, ydayStr } = useMemo(() => {
+    const now = new Date();
+    return {
+      todayStr: now.toISOString().slice(0, 10),
+      ydayStr: new Date(now.getTime() - 86400000).toISOString().slice(0, 10),
+    };
+  }, []);
   const todayRow = salesData?.find((d) => String(d.sale_date).startsWith(todayStr));
   const ydayRow = salesData?.find((d) => String(d.sale_date).startsWith(ydayStr));
   const todaySales = todayRow?.total_revenue ?? 0;

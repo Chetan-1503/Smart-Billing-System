@@ -11,6 +11,7 @@ use serde_json::json;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::common::audit::write_audit;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
@@ -139,9 +140,10 @@ pub async fn create_expense(
 
     write_audit(
         pool,
-        &auth.claims,
+        Uuid::parse_str(&auth.claims.sub).ok(),
         "EXPENSE_CREATED",
-        &expense.id,
+        "expense",
+        Some(expense.id),
         None,
         json!({
             "category": expense.category,
@@ -201,7 +203,7 @@ pub async fn update_expense(
     .await?
     .ok_or_else(|| AppError::NotFound("Expense not found".to_string()))?;
 
-    write_audit(pool, &auth.claims, "EXPENSE_UPDATED", &id, None, json!({"updated": true})).await;
+    write_audit(pool, Uuid::parse_str(&auth.claims.sub).ok(), "EXPENSE_UPDATED", "expense", Some(id), None, json!({"updated": true})).await;
 
     Ok(ApiResponse::ok_with_message(row, "Expense updated"))
 }
@@ -233,9 +235,10 @@ pub async fn delete_expense(
 
     write_audit(
         pool,
-        &auth.claims,
+        Uuid::parse_str(&auth.claims.sub).ok(),
         "EXPENSE_DELETED",
-        &id,
+        "expense",
+        Some(id),
         Some(json!({
             "category": old.category,
             "description": old.description,
@@ -277,39 +280,4 @@ pub async fn expense_summary(
     .await?;
 
     Ok(ApiResponse::list(rows))
-}
-
-async fn write_audit(
-    pool: &sqlx::PgPool,
-    claims: &crate::auth::models::Claims,
-    action: &str,
-    entity_id: &Uuid,
-    old_value: Option<serde_json::Value>,
-    new_value: serde_json::Value,
-) {
-    let user_id = Uuid::parse_str(&claims.sub).ok();
-    let username: Option<String> = match user_id {
-        Some(uid) => sqlx::query_scalar("SELECT username FROM users WHERE id = $1")
-            .bind(uid)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-
-    let _ = sqlx::query(
-        r#"
-        INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, old_value, new_value)
-        VALUES ($1, $2, $3, 'expense', $4, $5, $6)
-        "#,
-    )
-    .bind(user_id)
-    .bind(username)
-    .bind(action)
-    .bind(entity_id)
-    .bind(old_value)
-    .bind(new_value)
-    .execute(pool)
-    .await;
 }

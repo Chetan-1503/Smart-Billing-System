@@ -35,6 +35,8 @@ class Product {
   final double gstRate;
   final int stockQuantity;
   final bool isActive;
+  final bool isWeighted;
+  final int quantityPrecision;
 
   const Product({
     required this.id,
@@ -47,6 +49,8 @@ class Product {
     required this.gstRate,
     required this.stockQuantity,
     required this.isActive,
+    this.isWeighted = false,
+    this.quantityPrecision = 0,
   });
 
   factory Product.fromJson(Map<String, dynamic> json) {
@@ -61,6 +65,8 @@ class Product {
       gstRate: (json['gst_rate'] as num).toDouble(),
       stockQuantity: json['stock_quantity'] as int? ?? 0,
       isActive: json['is_active'] as bool? ?? true,
+      isWeighted: json['is_weighted'] as bool? ?? false,
+      quantityPrecision: json['quantity_precision'] as int? ?? 0,
     );
   }
 }

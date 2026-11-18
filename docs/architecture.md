@@ -11,8 +11,8 @@
 | Web administration | React + TypeScript |
 | Local/offline database | SQLite |
 | Real-time communication | WebSocket |
-| Cache / event infrastructure | Redis — used where it provides actual value, not everywhere |
-| Analytics / ML | Python |
+| Cache / event infrastructure | Redis — declared in docker-compose, optional (not required by the API today) |
+| Analytics | Rust `analytics` module — velocity classification + reorder suggestions over the `v_fact_sales` mart |
 
 ## 2. Overall Architecture
 
@@ -347,18 +347,21 @@ Audience: owner, manager, administrator, accountant.
 - **Dashboard**: today's sales, today's profit, transactions, low stock, top products, purchases, expenses, outstanding payments
 - **Reports**: daily, weekly, monthly, yearly, product-wise, category-wise, cashier-wise, terminal-wise
 
-## 22. Python Analytics
+## 22. Analytics
 
-Python is outside the critical billing path.
+Analytics is outside the critical billing path and never blocks it.
 
 ```text
 Billing stays: C# → Rust → PostgreSQL
 ```
 
-Python handles analytics, forecasting, demand prediction, sales trends, and product recommendations:
+The Rust `analytics` module derives velocity classification (FAST / MEDIUM /
+SLOW / DEAD) and reorder suggestions from the `v_fact_sales` mart, exposed at
+`/analytics/velocity` and `/analytics/reorder`. React admin insights panels
+consume those endpoints directly; the API stays the single data boundary.
 
 ```text
-Historical Sales → Python → Forecast → Expected demand → Recommended purchase
+Sales → v_fact_sales mart → /analytics/velocity, /analytics/reorder → Insights panels
 ```
 
 ## 23. Security
@@ -511,7 +514,7 @@ This prevents conflicting data.
 6. **Phase 6 — Inventory/Purchases**: suppliers, purchases, stock receiving, returns, adjustments
 7. **Phase 7 — Mobile**: Flutter barcode, inventory, stock counting
 8. **Phase 8 — Admin**: React dashboard, reports, management
-9. **Phase 9 — Analytics**: Python forecasting, demand prediction
+9. **Phase 9 — Analytics**: `v_fact_sales` mart, velocity classification, reorder suggestions (Rust `analytics` module)
 10. **Phase 10 — Production Hardening**: security, backups, monitoring, logging, performance testing, failure testing, recovery testing
 
 ## 35. Final Technology Decision
@@ -527,8 +530,8 @@ This prevents conflicting data.
 │ Primary DB        → PostgreSQL               │
 │ Offline DB        → SQLite                   │
 │ Real-time         → WebSocket                │
-│ Cache/Events      → Redis                    │
-│ Analytics/ML      → Python                   │
+│ Cache/Events      → Redis (optional)           │
+│ Analytics         → Rust + v_fact_sales mart     │
 │ API Format        → REST + JSON              │
 │ API Documentation → OpenAPI                  │
 │ Version Control   → Git + GitHub             │
@@ -544,4 +547,4 @@ This prevents conflicting data.
 - **Flutter** is the mobile application.
 - **SQLite** is only the local/offline safety layer.
 - **React** is the management interface.
-- **Python** is outside the critical billing path and handles analytics/ML.
+- **Analytics** is outside the critical billing path; velocity/reorder come from the Rust `analytics` module and the `v_fact_sales` mart.

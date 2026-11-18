@@ -22,21 +22,45 @@ class ProductDetailScreen extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(product.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Text(
+                    product.name,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  Text(product.sku, style: const TextStyle(color: Colors.black54)),
+                  Text(
+                    product.sku,
+                    style: const TextStyle(color: Colors.black54),
+                  ),
                   if (product.barcode != null) ...[
                     const SizedBox(height: 4),
-                    Text('Barcode: ${product.barcode}', style: const TextStyle(color: Colors.black54)),
+                    Text(
+                      'Barcode: ${product.barcode}',
+                      style: const TextStyle(color: Colors.black54),
+                    ),
                   ],
                   const SizedBox(height: 16),
                   Row(
                     children: [
-                      _InfoChip(label: 'Selling', value: '₹${product.sellingPrice.toStringAsFixed(2)}', color: kPrimary),
+                      _InfoChip(
+                        label: 'Selling',
+                        value: '₹${product.sellingPrice.toStringAsFixed(2)}',
+                        color: kPrimary,
+                      ),
                       const SizedBox(width: 8),
-                      _InfoChip(label: 'MRP', value: '₹${product.mrp.toStringAsFixed(2)}', color: kAccent),
+                      _InfoChip(
+                        label: 'MRP',
+                        value: '₹${product.mrp.toStringAsFixed(2)}',
+                        color: kAccent,
+                      ),
                       const SizedBox(width: 8),
-                      _InfoChip(label: 'GST', value: '${product.gstRate.toStringAsFixed(0)}%', color: Colors.blueGrey),
+                      _InfoChip(
+                        label: 'GST',
+                        value: '${product.gstRate.toStringAsFixed(0)}%',
+                        color: Colors.blueGrey,
+                      ),
                     ],
                   ),
                 ],
@@ -46,12 +70,35 @@ class ProductDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           Card(
             child: ListTile(
-              leading: Icon(low ? Icons.error_outline : Icons.check_circle_outline,
-                  color: low ? kDanger : kSuccess),
+              leading: Icon(
+                low ? Icons.error_outline : Icons.check_circle_outline,
+                color: low ? kDanger : kSuccess,
+              ),
               title: const Text('Stock'),
-              trailing: Text('${product.stockQuantity} units',
-                  style: TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold, color: low ? kDanger : kSuccess)),
+              trailing: Text(
+                '${product.stockQuantity} units',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: low ? kDanger : kSuccess,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: ListTile(
+              leading: Icon(
+                product.isWeighted
+                    ? Icons.scale_outlined
+                    : Icons.category_outlined,
+              ),
+              title: const Text('Selling unit'),
+              trailing: Text(
+                product.isWeighted
+                    ? 'Weighted · precision ${product.quantityPrecision}'
+                    : 'Unit',
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -81,7 +128,11 @@ class _InfoChip extends StatelessWidget {
   final String value;
   final Color color;
 
-  const _InfoChip({required this.label, required this.value, required this.color});
+  const _InfoChip({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +146,10 @@ class _InfoChip extends StatelessWidget {
         child: Column(
           children: [
             Text(value, style: const TextStyle(fontWeight: FontWeight.bold)),
-            Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 11, color: Colors.black54),
+            ),
           ],
         ),
       ),

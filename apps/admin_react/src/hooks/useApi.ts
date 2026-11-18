@@ -16,11 +16,13 @@ export function useApi<T>(endpoint: string | null): UseApiResult<T> {
   const [error, setError] = useState<Error | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(!!endpoint);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (showLoading = true) => {
     if (!endpoint) return;
 
-    setIsLoading(true);
-    setError(null);
+    if (showLoading) {
+      setIsLoading(true);
+      setError(null);
+    }
     try {
       const response: ApiResponse<T> = await apiClient.get<T>(endpoint);
       if (response.success) {
@@ -35,7 +37,9 @@ export function useApi<T>(endpoint: string | null): UseApiResult<T> {
   }, [endpoint]);
 
   useEffect(() => {
-    fetchData();
+    // Initial load: `isLoading` already starts true, so skip the synchronous
+    // loading toggle that would otherwise happen inside the effect.
+    fetchData(false);
   }, [fetchData]);
 
   return { data, count, error, isLoading, refetch: fetchData };

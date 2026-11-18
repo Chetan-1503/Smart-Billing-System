@@ -14,6 +14,7 @@ use serde_json::json;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::common::audit::write_audit;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
@@ -51,7 +52,7 @@ pub struct CountSessionSummary {
     pub session: StockCountSession,
     pub items_total: i64,
     pub items_counted: i64,
-    pub variance_units: i64,
+    pub variance_units: f64,
     pub variance_value: f64,
 }
 
@@ -63,8 +64,8 @@ pub struct StockCountItem {
     pub sku: String,
     pub name: String,
     pub category: Option<String>,
-    pub expected_quantity: i32,
-    pub counted_quantity: Option<i32>,
+    pub expected_quantity: f64,
+    pub counted_quantity: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,40 +83,7 @@ pub struct CountListFilter {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateCountItemRequest {
-    pub counted_quantity: i32,
-}
-
-async fn write_count_audit(
-    pool: &sqlx::PgPool,
-    claims: &crate::auth::models::Claims,
-    action: &str,
-    entity_id: &Uuid,
-    details: serde_json::Value,
-) {
-    let user_id = Uuid::parse_str(&claims.sub).ok();
-    let username: Option<String> = match user_id {
-        Some(uid) => sqlx::query_scalar("SELECT username FROM users WHERE id = $1")
-            .bind(uid)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-
-    let _ = sqlx::query(
-        r#"
-        INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, new_value)
-        VALUES ($1, $2, $3, 'stock_count', $4, $5)
-        "#,
-    )
-    .bind(user_id)
-    .bind(username)
-    .bind(action)
-    .bind(entity_id)
-    .bind(details)
-    .execute(pool)
-    .await;
+    pub counted_quantity: f64,
 }
 
 /// POST /inventory/counts — open a session and snapshot current stock.
@@ -247,7 +215,7 @@ pub async fn update_count_item(
 
     ensure_open(pool, id).await?;
 
-    if req.counted_quantity < 0 {
+    if req.counted_quantity < 0.0 {
         return Err(AppError::BadRequest("Counted quantity cannot be negative".into()));
     }
 
@@ -288,7 +256,7 @@ pub async fn complete_count(
     let mut tx = pool.begin().await?;
 
     // Items where a tally was entered and it differs from expectation.
-    let variances: Vec<(Uuid, String, i32, i32)> = sqlx::query_as(
+    let variances: Vec<(Uuid, String, f64, f64)> = sqlx::query_as(
         r#"
         SELECT i.product_id, p.sku, i.expected_quantity, i.counted_quantity
         FROM stock_count_items i
@@ -304,7 +272,7 @@ pub async fn complete_count(
     .await?;
 
     for (product_id, _sku, expected, counted) in &variances {
-        let applied = sqlx::query_scalar::<_, i32>(
+        let applied = sqlx::query_scalar::<_, f64>(
             "UPDATE products SET stock_quantity = $1, updated_at = now() WHERE id = $2 RETURNING stock_quantity",
         )
         .bind(counted)
@@ -348,11 +316,13 @@ pub async fn complete_count(
 
     tx.commit().await?;
 
-    write_count_audit(
+    write_audit(
         pool,
-        &auth.claims,
+        Uuid::parse_str(&auth.claims.sub).ok(),
         "STOCK_COUNT_COMPLETED",
-        &id,
+        "stock_count",
+        Some(id),
+        None,
         json!({
             "variances": variances.iter().map(|(pid, sku, exp, cnt)| json!({
                 "product_id": pid,
@@ -391,7 +361,7 @@ pub async fn cancel_count(
         return Err(AppError::NotFound("Count not found".to_string()));
     }
 
-    write_count_audit(pool, &auth.claims, "STOCK_COUNT_CANCELLED", &id, json!({})).await;
+    write_audit(pool, Uuid::parse_str(&auth.claims.sub).ok(), "STOCK_COUNT_CANCELLED", "stock_count", Some(id), None, json!({})).await;
 
     Ok(crate::common::response::ok_message("Count cancelled"))
 }

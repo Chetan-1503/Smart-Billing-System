@@ -3,6 +3,7 @@ import { Plus, Pencil, X, Receipt } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Tax } from '../api/types';
+import { Modal } from '../components/ui';
 
 export const TaxConfigPage: React.FC = () => {
   const { data: taxes, refetch } = useApi<Tax[]>('/taxes');
@@ -92,10 +93,8 @@ export const TaxConfigPage: React.FC = () => {
       </div>
 
       {modal && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal" style={{ width: 460 }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>{modal === 'create' ? 'New Tax Rate' : 'Edit Tax Rate'}</h3>
-            <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <Modal title={modal === 'create' ? 'New Tax Rate' : 'Edit Tax Rate'} onClose={() => setModal(null)} width={460}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div style={{ gridColumn: '1 / -1' }}>
                 <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>NAME *</div>
                 <input className="input-field" style={{ width: '100%' }} placeholder="e.g. GST 18%" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
@@ -130,9 +129,8 @@ export const TaxConfigPage: React.FC = () => {
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button>
               <button className="btn btn-primary" disabled={saving || !form.name.trim()} onClick={save}>{saving ? 'Saving...' : 'Save'}</button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

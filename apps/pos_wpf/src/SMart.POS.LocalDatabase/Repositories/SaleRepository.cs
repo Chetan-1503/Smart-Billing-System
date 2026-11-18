@@ -75,27 +75,6 @@ public sealed class SaleRepository : ISaleRepository
         transaction.Commit();
     }
 
-    public async Task<List<Sale>> GetPendingSyncAsync(CancellationToken ct = default)
-    {
-        var results = new List<Sale>();
-        using var connection = _factory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT id, bill_no, counter_id, cashier_id, customer_name, customer_phone,
-                   subtotal, taxable_amount, cgst_amount, sgst_amount, discount_amount,
-                   grand_total, payment_split_json, created_at, status
-            FROM sales WHERE status = 'PENDING_SYNC' ORDER BY created_at ASC
-            """;
-
-        using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            results.Add(ReadSale(reader));
-        }
-
-        return results;
-    }
-
     public async Task<List<Sale>> GetRecentAsync(int limit = 20, CancellationToken ct = default)
     {
         var results = new List<Sale>();
@@ -151,14 +130,6 @@ public sealed class SaleRepository : ISaleRepository
         }
 
         return results;
-    }
-
-    public async Task MarkSyncedAsync(Guid saleId, CancellationToken ct = default)    {
-        using var connection = _factory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE sales SET status = 'SYNCED' WHERE id = $id";
-        command.Parameters.AddWithValue("$id", saleId.ToString());
-        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<Sale?> GetByBillNoAsync(string billNo, CancellationToken ct = default)

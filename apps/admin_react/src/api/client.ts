@@ -1,6 +1,6 @@
 import type { ApiResponse } from './types';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
 class ApiClient {
   private getToken(): string | null {
@@ -46,7 +46,20 @@ class ApiClient {
         }
       }
 
-      const data = await response.json();
+      const raw = await response.text();
+      if (!raw) {
+        if (!response.ok) {
+          throw new Error(`Request failed (HTTP ${response.status})`);
+        }
+        return { success: true, data: undefined as unknown as T };
+      }
+
+      let data: ApiResponse<T>;
+      try {
+        data = JSON.parse(raw) as ApiResponse<T>;
+      } catch {
+        throw new Error(`Server returned non-JSON response (HTTP ${response.status}). This usually means the API crashed while handling the request.`);
+      }
 
       if (!response.ok) {
         throw new Error(data.error?.message || data.message || 'An error occurred');

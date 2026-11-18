@@ -47,6 +47,7 @@ yarn-error.log*
 # OS / editor
 Thumbs.db
 .DS_Store
+.idea/
 .vscode/*.log
 *.swp
 *.swo

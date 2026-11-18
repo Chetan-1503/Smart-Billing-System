@@ -19,15 +19,16 @@ public static class ThemeService
     private const string SettingsFileName = "ui_theme.json";
 
     public static UiThemeMode Mode { get; private set; } = UiThemeMode.Light;
-    public static string AccentName { get; private set; } = "ocean";
+    public static string AccentName { get; private set; } = "emerald";
 
     public static IReadOnlyList<AccentPreset> Accents { get; } = new[]
     {
-        new AccentPreset("teal",   Color.FromRgb(0x00, 0xD4, 0xAA), Color.FromRgb(0x00, 0xB4, 0xD8)),
-        new AccentPreset("ocean",  Color.FromRgb(0x3B, 0x82, 0xF6), Color.FromRgb(0x60, 0xA5, 0xFA)),
-        new AccentPreset("violet", Color.FromRgb(0x8B, 0x5C, 0xF6), Color.FromRgb(0xC0, 0x84, 0xFC)),
-        new AccentPreset("amber",  Color.FromRgb(0xF5, 0x9E, 0x0B), Color.FromRgb(0xFB, 0xBF, 0x24)),
-        new AccentPreset("rose",   Color.FromRgb(0xEC, 0x48, 0x99), Color.FromRgb(0xF4, 0x72, 0xB6)),
+        new AccentPreset("emerald", Color.FromRgb(0x16, 0xA3, 0x4A), Color.FromRgb(0x15, 0x80, 0x3D)),
+        new AccentPreset("teal",    Color.FromRgb(0x00, 0xD4, 0xAA), Color.FromRgb(0x00, 0xB4, 0xD8)),
+        new AccentPreset("ocean",   Color.FromRgb(0x3B, 0x82, 0xF6), Color.FromRgb(0x60, 0xA5, 0xFA)),
+        new AccentPreset("violet",  Color.FromRgb(0x8B, 0x5C, 0xF6), Color.FromRgb(0xC0, 0x84, 0xFC)),
+        new AccentPreset("amber",   Color.FromRgb(0xF5, 0x9E, 0x0B), Color.FromRgb(0xFB, 0xBF, 0x24)),
+        new AccentPreset("rose",    Color.FromRgb(0xEC, 0x48, 0x99), Color.FromRgb(0xF4, 0x72, 0xB6)),
     };
 
     public static void ApplySaved()
@@ -35,23 +36,21 @@ public static class ThemeService
         try
         {
             var path = Path.Combine(AppContext.BaseDirectory, SettingsFileName);
-            if (!File.Exists(path))
+            if (File.Exists(path))
             {
-                return;
-            }
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty("mode", out var modeEl) && modeEl.GetString() is string mode)
+                {
+                    Mode = mode.Equals("light", StringComparison.OrdinalIgnoreCase)
+                        ? UiThemeMode.Light
+                        : UiThemeMode.Dark;
+                }
 
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            if (doc.RootElement.TryGetProperty("mode", out var modeEl) && modeEl.GetString() is string mode)
-            {
-                Mode = mode.Equals("light", StringComparison.OrdinalIgnoreCase)
-                    ? UiThemeMode.Light
-                    : UiThemeMode.Dark;
-            }
-
-            if (doc.RootElement.TryGetProperty("accent", out var accentEl) && accentEl.GetString() is string accent
-                && Accents.Any(a => a.Name == accent))
-            {
-                AccentName = accent!;
+                if (doc.RootElement.TryGetProperty("accent", out var accentEl) && accentEl.GetString() is string accent
+                    && Accents.Any(a => a.Name == accent))
+                {
+                    AccentName = accent!;
+                }
             }
         }
         catch
@@ -59,6 +58,9 @@ public static class ThemeService
             // Corrupt settings must never block startup.
         }
 
+        // Always apply a concrete theme so the first launch matches the
+        // defaults (App.xaml merges DarkTheme statically; without this a fresh
+        // install would show dark while Mode reports Light).
         Apply(Mode, AccentName);
     }
 

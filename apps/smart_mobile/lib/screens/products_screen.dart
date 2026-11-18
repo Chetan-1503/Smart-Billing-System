@@ -28,13 +28,15 @@ class _ProductsScreenState extends State<ProductsScreen> {
       final product = await api.getProductByBarcode(barcode.trim());
       if (!mounted) return;
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => ProductDetailScreen(product: product)),
+        MaterialPageRoute(
+          builder: (_) => ProductDetailScreen(product: product),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Barcode not found: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Barcode not found: $e')));
     }
   }
 
@@ -53,7 +55,8 @@ class _ProductsScreenState extends State<ProductsScreen> {
             children: [
               Expanded(
                 child: TextField(
-                  onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                  onChanged: (v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
                   decoration: const InputDecoration(
                     hintText: 'Search products…',
                     prefixIcon: Icon(Icons.search),
@@ -86,16 +89,21 @@ class _ProductsScreenState extends State<ProductsScreen> {
                     children: [
                       Text(snap.error.toString(), textAlign: TextAlign.center),
                       const SizedBox(height: 8),
-                      FilledButton(onPressed: _refresh, child: const Text('Retry')),
+                      FilledButton(
+                        onPressed: _refresh,
+                        child: const Text('Retry'),
+                      ),
                     ],
                   ),
                 );
               }
               final products = snap.data!
-                  .where((p) =>
-                      p.name.toLowerCase().contains(_query) ||
-                      p.sku.toLowerCase().contains(_query) ||
-                      (p.barcode ?? '').contains(_query))
+                  .where(
+                    (p) =>
+                        p.name.toLowerCase().contains(_query) ||
+                        p.sku.toLowerCase().contains(_query) ||
+                        (p.barcode ?? '').contains(_query),
+                  )
                   .toList();
               if (products.isEmpty) {
                 return const Center(child: Text('No products match.'));
@@ -118,19 +126,32 @@ class _ProductsScreenState extends State<ProductsScreen> {
                           ),
                         ),
                         title: Text(p.name),
-                        subtitle: Text('${p.sku}  ·  stock ${p.stockQuantity}'),
+                        subtitle: Text(
+                          '${p.sku}  ·  stock ${p.stockQuantity}${p.isWeighted ? '  ·  weighted (${p.quantityPrecision} dp)' : ''}',
+                        ),
                         trailing: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            Text('₹${p.sellingPrice.toStringAsFixed(2)}',
-                                style: const TextStyle(fontWeight: FontWeight.bold)),
-                            Text('MRP ₹${p.mrp.toStringAsFixed(2)}',
-                                style: const TextStyle(fontSize: 11, color: Colors.black54)),
+                            Text(
+                              '₹${p.sellingPrice.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              'MRP ₹${p.mrp.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.black54,
+                              ),
+                            ),
                           ],
                         ),
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => ProductDetailScreen(product: p)),
+                          MaterialPageRoute(
+                            builder: (_) => ProductDetailScreen(product: p),
+                          ),
                         ),
                       ),
                     );
@@ -153,14 +174,22 @@ class _ProductsScreenState extends State<ProductsScreen> {
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Barcode', prefixIcon: Icon(Icons.qr_code)),
+          decoration: const InputDecoration(
+            labelText: 'Barcode',
+            prefixIcon: Icon(Icons.qr_code),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              if (controller.text.trim().isNotEmpty) _lookupBarcode(controller.text);
+              if (controller.text.trim().isNotEmpty) {
+                _lookupBarcode(controller.text);
+              }
             },
             child: const Text('Lookup'),
           ),

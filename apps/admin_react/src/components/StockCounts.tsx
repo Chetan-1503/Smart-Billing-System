@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ClipboardCheck, Plus, XCircle } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { CountSessionSummary, StockCountItem, StockCountStatus } from '../api/types';
-import { ErrorBanner, Modal } from './ui';
+import { ErrorBanner, Modal, formatDateTime } from './ui';
 
 const statusBadge = (status: StockCountStatus): string => {
   if (status === 'OPEN') return 'badge-warning';
@@ -25,8 +25,8 @@ export const StockCounts: React.FC = () => {
   const [newNotes, setNewNotes] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const loadSessions = async () => {
-    setListLoading(true);
+  const loadSessions = async (showLoading = true) => {
+    if (showLoading) setListLoading(true);
     try {
       const res = await apiClient.get<CountSessionSummary[]>('/inventory/counts');
       setSessions(res.data ?? []);
@@ -48,12 +48,11 @@ export const StockCounts: React.FC = () => {
   };
 
   useEffect(() => {
-    loadSessions();
+    loadSessions(false);
   }, []);
 
   useEffect(() => {
     if (selectedId) loadDetail(selectedId);
-    else setDetail(null);
   }, [selectedId]);
 
   const createSession = async () => {
@@ -164,7 +163,7 @@ export const StockCounts: React.FC = () => {
                       background: selectedId === s.id ? 'var(--bg-surface-hover)' : undefined,
                     }}
                   >
-                    <td style={{ whiteSpace: 'nowrap' }}>{new Date(s.started_at).toLocaleString()}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatDateTime(s.started_at)}</td>
                     <td><span className={`badge ${statusBadge(s.status)}`}>{s.status}</span></td>
                     <td>{s.category_filter ?? 'All products'}{s.notes ? ` · ${s.notes}` : ''}</td>
                     <td>{s.items_counted}/{s.items_total}</td>
@@ -194,7 +193,7 @@ export const StockCounts: React.FC = () => {
       </div>
 
       {/* Session detail */}
-      {detail && (
+      {detail && detail.id === selectedId && (
         <div className="glass-panel" style={{ padding: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-3)' }}>
             <h3 style={{ margin: 0, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Purchase, PurchaseReturn, Supplier, Product } from '../api/types';
-import { formatDateTime } from '../components/ui';
+import { Modal, formatDateTime } from '../components/ui';
 
 export const PurchaseReturnPage: React.FC = () => {
   const { data: returns, refetch } = useApi<PurchaseReturn[]>('/purchase-returns');
@@ -106,11 +106,8 @@ export const PurchaseReturnPage: React.FC = () => {
 
       {/* Create modal */}
       {modal && (
-        <div className="modal-overlay" onClick={() => setModal(false)}>
-          <div className="modal" style={{ width: 680, maxHeight: '80vh', overflow: 'auto' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>New Purchase Return</h3>
-
-            {step === 'select' && (
+        <Modal title="New Purchase Return" onClose={() => setModal(false)} width={680}>
+          {step === 'select' && (
               <div style={{ marginTop: 16 }}>
                 <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 6 }}>RETURN TYPE</div>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
@@ -168,8 +165,7 @@ export const PurchaseReturnPage: React.FC = () => {
                 </button>
               )}
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

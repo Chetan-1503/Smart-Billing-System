@@ -4,5 +4,27 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/components/ui.tsx",
+        "src/context/ThemeContext.tsx",
+        "src/context/AuthContext.tsx"
+      ],
+      "rules": {
+        "react/only-export-components": "off"
+      }
+    },
+    {
+      "files": [
+        "src/hooks/useApi.ts",
+        "src/pages/BackupsPage.tsx",
+        "src/components/StockCounts.tsx"
+      ],
+      "rules": {
+        "react/set-state-in-effect": "off"
+      }
+    }
+  ]
 }

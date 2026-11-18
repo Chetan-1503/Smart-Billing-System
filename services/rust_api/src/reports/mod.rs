@@ -18,6 +18,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/reports/inventory", get(inventory_report))
         .route("/reports/expiry", get(expiry_report))
         .route("/reports/profit", get(profit_report))
+        .route("/reports/ledger", get(ledger_report))
+        .route("/reports/batches", get(batches_report))
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,7 +45,7 @@ pub struct InventoryReportRow {
     pub sku: String,
     pub name: String,
     pub category: Option<String>,
-    pub stock_quantity: i32,
+    pub stock_quantity: f64,
     pub min_stock_level: i32,
     pub stock_status: String,
 }
@@ -117,7 +119,7 @@ pub struct ExpiryRow {
     pub sku: String,
     pub batch_no: String,
     pub expiry_date: chrono::NaiveDate,
-    pub quantity_on_hand: i32,
+    pub quantity_on_hand: f64,
     pub mrp: f64,
     /// Negative = already expired.
     pub days_left: i32,
@@ -203,6 +205,125 @@ pub async fn profit_report(
     .bind(&params.from)
     .bind(&params.to)
     .bind(params.limit.unwrap_or(i64::MAX))
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct LedgerReportRow {
+    pub id: uuid::Uuid,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    pub transaction_type: String,
+    pub reference_type: String,
+    pub reference_id: uuid::Uuid,
+    pub product_id: Option<uuid::Uuid>,
+    pub sku: String,
+    pub product_name: String,
+    pub batch_no: Option<String>,
+    pub quantity_change: f64,
+    pub quantity_before: f64,
+    pub quantity_after: f64,
+    pub performed_by: Option<String>,
+}
+
+#[derive(Debug, Serialize, FromRow)]
+pub struct BatchReportRow {
+    pub batch_id: uuid::Uuid,
+    pub product_id: uuid::Uuid,
+    pub sku: String,
+    pub product_name: String,
+    pub batch_no: String,
+    pub quantity_on_hand: f64,
+    pub cost_price: Option<f64>,
+    pub mrp: Option<f64>,
+    pub expiry_date: Option<chrono::NaiveDate>,
+    pub days_to_expiry: Option<i64>,
+    pub batch_status: String,
+}
+
+/// Movement ledger — every stock row ever written, newest first.
+pub async fn ledger_report(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<DateRangeQuery>,
+) -> Result<Json<ApiResponse<Vec<LedgerReportRow>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let rows = sqlx::query_as::<_, LedgerReportRow>(
+        r#"
+        SELECT
+            it.id,
+            it.created_at,
+            it.transaction_type,
+            COALESCE(it.reference_type, '') AS reference_type,
+            it.reference_id,
+            it.product_id,
+            COALESCE(p.sku, '') AS sku,
+            COALESCE(p.name, '') AS product_name,
+            b.batch_no,
+            it.quantity_change,
+            it.quantity_before,
+            it.quantity_after,
+            u.username AS performed_by
+        FROM inventory_transactions it
+        LEFT JOIN products p ON p.id = it.product_id
+        LEFT JOIN inventory_batches b ON b.id = it.batch_id
+        LEFT JOIN users u ON u.id = it.performed_by
+        WHERE ($1::date IS NULL OR it.created_at::date >= $1::date)
+          AND ($2::date IS NULL OR it.created_at::date <= $2::date)
+        ORDER BY it.created_at DESC
+        LIMIT $3
+        "#,
+    )
+    .bind(&params.from)
+    .bind(&params.to)
+    .bind(params.limit.unwrap_or(500).min(5000))
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
+}
+
+/// Batch/lot report — live lane balances with expiry-aware status.
+pub async fn batches_report(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<DateRangeQuery>,
+) -> Result<Json<ApiResponse<Vec<BatchReportRow>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let rows = sqlx::query_as::<_, BatchReportRow>(
+        r#"
+        SELECT
+            b.id AS batch_id,
+            b.product_id,
+            COALESCE(p.sku, '') AS sku,
+            COALESCE(p.name, '') AS product_name,
+            COALESCE(b.batch_no, '') AS batch_no,
+            b.quantity_on_hand,
+            b.cost_price,
+            b.mrp,
+            b.expiry_date,
+            CASE WHEN b.expiry_date IS NOT NULL
+                 THEN (b.expiry_date - CURRENT_DATE)::bigint ELSE NULL END AS days_to_expiry,
+            CASE
+                WHEN b.quantity_on_hand <= 0 THEN 'EMPTY'
+                WHEN b.expiry_date IS NULL THEN 'VALID'
+                WHEN b.expiry_date < CURRENT_DATE THEN 'EXPIRED'
+                WHEN b.expiry_date <= CURRENT_DATE + 30 THEN 'EXPIRING_SOON'
+                ELSE 'VALID'
+            END AS batch_status
+        FROM inventory_batches b
+        LEFT JOIN products p ON p.id = b.product_id
+        WHERE ($1::date IS NULL OR b.created_at::date >= $1::date)
+          AND ($2::date IS NULL OR b.created_at::date <= $2::date)
+        ORDER BY b.expiry_date ASC NULLS LAST, b.created_at ASC
+        LIMIT $3
+        "#,
+    )
+    .bind(&params.from)
+    .bind(&params.to)
+    .bind(params.limit.unwrap_or(500).min(5000))
     .fetch_all(pool)
     .await?;
 

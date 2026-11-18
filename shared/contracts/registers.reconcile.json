@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Register close & reconciliation",
+  "description": "Expected cash is computed from authoritative in-session transactions (never entered by the user); the cashier only submits the physical count at close, and a manager reconciles the variance.",
+  "endpoints": {
+    "close": { "method": "POST", "path": "/registers/{id}/close", "body": "CloseRegisterRequest" },
+    "reconcile": { "method": "POST", "path": "/registers/{id}/reconcile", "body": "ReconcileRegisterRequest" }
+  },
+  "definitions": {
+    "expected_cash_formula": "expected = opening_cash + cash_sales - cash_refunds - cash_expenses - cash_supplier_payments + net_cash_movements",
+    "CloseRegisterRequest": {
+      "type": "object",
+      "required": ["actual_cash"],
+      "properties": {
+        "actual_cash": { "type": "number", "description": "Cash physically counted in the drawer." },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "ReconcileRegisterRequest": {
+      "type": "object",
+      "properties": {
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "ExpectedBreakdown": {
+      "type": "object",
+      "required": ["expected_cash", "variance"],
+      "properties": {
+        "opening_cash": { "type": "number" },
+        "cash_sales": { "type": "number", "description": "SUM of payment_split.cash on non-refunded sales in the session." },
+        "cash_refunds": { "type": "number" },
+        "cash_expenses": { "type": "number" },
+        "cash_supplier_payments": { "type": "number" },
+        "net_cash_movements": { "type": "number", "description": "SUM(sign * amount) over explicit cash movements." },
+        "expected_cash": { "type": "number" },
+        "counted_cash": { "type": "number" },
+        "variance": { "type": "number" }
+      }
+    }
+  },
+  "invariants": [
+    "SUM()s run on NUMERIC columns in Postgres so the expected-cash total cannot drift.",
+    "variance = counted_cash - expected_cash.",
+    "Closing attempts on a CLOSED/RECONCILED session are rejected (test-guarded).",
+    "Reconciliation writes an audit trail (OPENED / CLOSED / RECONCILED)."
+  ]
+}

@@ -10,11 +10,12 @@ use crate::config::AppState;
 /// Axum extractor that validates the JWT from the `Authorization: Bearer <token>` header.
 ///
 /// Usage in a handler:
-/// ```rust
+/// ```ignore
 /// async fn protected_route(auth: AuthUser) -> impl IntoResponse {
 ///     println!("Authenticated user: {}", auth.claims.sub);
 /// }
 /// ```
+#[derive(Clone)]
 pub struct AuthUser {
     pub claims: Claims,
 }

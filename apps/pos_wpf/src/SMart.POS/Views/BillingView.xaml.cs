@@ -81,7 +81,16 @@ public partial class BillingView : UserControl
 
         CartGrid.SelectedIndex = Math.Max(0, CartGrid.SelectedIndex);
         CartGrid.ScrollIntoView(CartGrid.SelectedItem);
-        CartGrid.Focus();
+
+        var row = (DataGridRow)CartGrid.ItemContainerGenerator.ContainerFromIndex(CartGrid.SelectedIndex);
+        if (row is not null)
+        {
+            row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        }
+        else
+        {
+            CartGrid.Focus();
+        }
     }
 
     // ── Clock ────────────────────────────────────────────────────────────────
@@ -159,14 +168,11 @@ public partial class BillingView : UserControl
 
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key is Key.Down or Key.Up && SearchResultsList.Items.Count > 0)
+        if (e.Key == Key.Down && CartGrid.Items.Count > 0)
         {
             e.Handled = true;
-            SearchResultsPopup.IsOpen = true;
-            SearchResultsList.SelectedIndex = e.Key == Key.Down
-                ? 0
-                : SearchResultsList.Items.Count - 1;
-            SearchResultsList.Focus();
+            SearchResultsPopup.IsOpen = false;
+            FocusCart();
             return;
         }
 
@@ -313,6 +319,13 @@ public partial class BillingView : UserControl
 
     private void CartGrid_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            FocusSearch();
+            return;
+        }
+
         if (_vm is null || CartGrid.SelectedItem is not SMart.POS.Domain.Entities.CartItem item)
         {
             return;

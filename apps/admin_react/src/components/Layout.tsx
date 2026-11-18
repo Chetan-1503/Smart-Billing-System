@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { TopNav } from './TopNav';
 import { CommandPalette } from './CommandPalette';
+import { AIAssistantFloating } from './AIAssistantFloating';
 
 export const Layout: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -24,6 +25,7 @@ export const Layout: React.FC = () => {
         <Outlet />
       </main>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <AIAssistantFloating />
     </div>
   );
 };

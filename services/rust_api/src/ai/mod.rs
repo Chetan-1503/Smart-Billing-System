@@ -53,6 +53,7 @@ pub async fn chat(
         Intent::DailySummary => handle_daily_summary(pool).await?,
         Intent::SalesByPayment(method) => handle_sales_by_payment(pool, &method).await?,
         Intent::ProductCount => handle_product_count(pool).await?,
+        Intent::Open(feature) => handle_open(&feature).await?,
         Intent::Help => help_text(),
         Intent::Unknown => fallback(&msg),
     };
@@ -60,6 +61,7 @@ pub async fn chat(
     Ok(ApiResponse::ok(response))
 }
 
+#[derive(Debug)]
 enum Intent {
     LowStock,
     TodaySales,
@@ -71,6 +73,7 @@ enum Intent {
     DailySummary,
     SalesByPayment(String),
     ProductCount,
+    Open(String),
     Help,
     Unknown,
 }
@@ -129,6 +132,18 @@ fn classify_intent(msg: &str) -> Intent {
             return Intent::SalesByPayment(method.to_string());
         }
     }
+    for prefix in ["open ", "go to ", "navigate to ", "take me to ", "show me the page for "] {
+        if msg.starts_with(prefix) {
+            let feature = msg
+                .trim_start_matches(prefix)
+                .trim()
+                .trim_start_matches("the ")
+                .trim();
+            if !feature.is_empty() {
+                return Intent::Open(feature.to_string());
+            }
+        }
+    }
     if msg.contains("sale") && !msg.contains("return") {
         return Intent::DailySummary;
     }
@@ -141,7 +156,7 @@ struct ProductRow {
     sku: String,
     barcode: Option<String>,
     selling_price: f64,
-    stock_quantity: i32,
+    stock_quantity: f64,
 }
 
 async fn handle_low_stock(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
@@ -266,9 +281,9 @@ async fn handle_stock_of(pool: &sqlx::PgPool, name: &str) -> Result<ChatResponse
 
     let mut text = String::new();
     for r in &rows {
-        let stock_label = if r.stock_quantity == 0 {
+        let stock_label = if r.stock_quantity == 0.0 {
             "**OUT OF STOCK**"
-        } else if r.stock_quantity <= 5 {
+        } else if r.stock_quantity <= 5.0 {
             "⚠ Low"
         } else {
             "✓ OK"
@@ -284,12 +299,12 @@ async fn handle_top_selling(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::
     #[derive(FromRow)]
     struct TopRow {
         product_name: String,
-        total_qty: i64,
+        total_qty: f64,
         total_revenue: f64,
     }
 
     let rows = sqlx::query_as::<_, TopRow>(
-        r#"SELECT si.product_name, SUM(si.quantity)::bigint AS total_qty, SUM(si.line_total)::float8 AS total_revenue
+        r#"SELECT si.product_name, ROUND(SUM(si.quantity)::numeric, 2)::float8 AS total_qty, SUM(si.line_total)::float8 AS total_revenue
            FROM sale_items si
            JOIN sales s ON s.id = si.sale_id
            WHERE s.created_at >= NOW() - INTERVAL '30 days'
@@ -314,50 +329,39 @@ async fn handle_top_selling(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::
 }
 
 async fn handle_expiring(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
-    let has_expiry: bool = sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'products' AND column_name = 'expiry_date')"
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or(false);
-
-    if !has_expiry {
-        return Ok(ChatResponse {
-            response: "Expiry tracking is not yet configured in the database. The `expiry_date` column needs to be added to the `products` table first.\n\nWould you like me to help set this up?".to_string(),
-            actions: None,
-        });
-    }
-
     #[derive(FromRow)]
     struct ExpRow {
         name: String,
         sku: String,
         expiry_date: chrono::NaiveDate,
-        stock_quantity: i32,
+        stock_quantity: f64,
     }
 
+    // Expiry is tracked at the batch level (inventory_batches), not on products.
     let rows = sqlx::query_as::<_, ExpRow>(
-        r#"SELECT name, sku, expiry_date, stock_quantity
-           FROM products
-           WHERE is_active = TRUE AND expiry_date IS NOT NULL
-             AND expiry_date <= CURRENT_DATE + INTERVAL '30 days'
-           ORDER BY expiry_date ASC LIMIT 15"#,
+        r#"SELECT p.name, p.sku, ib.expiry_date, ib.quantity_on_hand AS stock_quantity
+           FROM inventory_batches ib
+           JOIN products p ON p.id = ib.product_id
+           WHERE ib.expiry_date IS NOT NULL
+             AND ib.quantity_on_hand > 0
+             AND ib.expiry_date <= CURRENT_DATE + INTERVAL '30 days'
+           ORDER BY ib.expiry_date ASC LIMIT 15"#,
     )
     .fetch_all(pool)
     .await?;
 
     if rows.is_empty() {
         return Ok(ChatResponse {
-            response: "No products expiring in the next 30 days. All good!".to_string(),
+            response: "No batches expiring in the next 30 days. All good!".to_string(),
             actions: None,
         });
     }
 
     let today = chrono::Utc::now().date_naive();
-    let mut text = format!("**Expiring Products** ({} item(s)):\n\n", rows.len());
+    let mut text = format!("**Expiring Batches** ({} batch(es)):\n\n", rows.len());
     for r in &rows {
         let label = if r.expiry_date <= today { "**EXPIRED**" } else { "" };
-        text += &format!("• **{}** [{}] — expires {} — {} units {}\n", r.name, r.sku, r.expiry_date, r.stock_quantity, label);
+        text += &format!("• **{}** [{}] — expires {} — {} units on hand {}\n", r.name, r.sku, r.expiry_date, r.stock_quantity, label);
     }
 
     Ok(ChatResponse {
@@ -509,6 +513,69 @@ async fn handle_product_count(pool: &sqlx::PgPool) -> Result<ChatResponse, crate
     })
 }
 
+async fn handle_open(feature: &str) -> Result<ChatResponse, crate::common::errors::AppError> {
+    let f = feature.to_lowercase();
+    let found = if f == "ai" {
+        Some((&"/ai-assistant"[..], "AI Assistant"))
+    } else {
+        FEATURE_ROUTES
+            .iter()
+            .find(|(keywords, _, _)| keywords.iter().any(|k| f.contains(k)))
+            .map(|(_, path, label)| (*path, *label))
+    };
+
+    let Some((path, label)) = found else {
+        return Ok(ChatResponse {
+            response: format!(
+                "I couldn't find a feature for **\"{}\"**.\n\nTry: **open units**, **open products**, **go to sales**, **open inventory**, **open partners**…",
+                feature
+            ),
+            actions: None,
+        });
+    };
+
+    Ok(ChatResponse {
+        response: format!("Opening the **{}** page.", label),
+        actions: Some(vec![ActionSuggestion {
+            action_type: "navigate".to_string(),
+            label: format!("Open {label}"),
+            params: Some(serde_json::json!({"path": path})),
+            dangerous: None,
+        }]),
+    })
+}
+
+// Most specific keywords must come first so "purchase return" wins over "purchases",
+// "inventory ledger" over "inventory", and so on.
+const FEATURE_ROUTES: &[(&[&str], &str, &str)] = &[
+    (&["purchase return", "purchase-return"], "/purchase-returns", "Purchase Returns"),
+    (&["sales return", "sales-return", "customer return"], "/sales-returns", "Sales Returns"),
+    (&["inventory ledger", "movement ledger", "stock ledger", "ledger"], "/inventory-ledger", "Movement Ledger"),
+    (&["sync diagnostic", "diagnostics"], "/sync-diagnostics", "Sync Diagnostics"),
+    (&["profit", "p&l", "profit and loss", "pl report"], "/pl", "Profit & Loss"),
+    (&["ai assistant", "assistant", " ai", "ai chat"], "/ai-assistant", "AI Assistant"),
+    (&["unit"], "/units", "Units"),
+    (&["categor"], "/categories", "Categories"),
+    (&["brand"], "/brands", "Brands"),
+    (&["tax"], "/tax-config", "Tax Config"),
+    (&["barcode"], "/barcodes", "Barcodes"),
+    (&["register", "reconcil", "cash drawer"], "/registers", "Registers"),
+    (&["batch"], "/batches", "Batch Tracker"),
+    (&["expense"], "/expenses", "Expenses"),
+    (&["partner", "supplier", "customer", "vendor", "client"], "/partners", "Partners"),
+    (&["purchas"], "/purchases", "Purchases"),
+    (&["product", "item", "catalog", "menu"], "/products", "Products"),
+    (&["inventory", "stock", "warehouse"], "/inventory", "Inventory"),
+    (&["pos", "billing", "counter"], "/pos", "POS Billing"),
+    (&["insight", "analytic"], "/insights", "Insights"),
+    (&["user"], "/users", "Users"),
+    (&["backup"], "/backups", "Backups"),
+    (&["audit"], "/audit", "Audit Logs"),
+    (&["setting"], "/settings", "Settings"),
+    (&["sale"], "/sales", "Sales"),
+    (&["dashboard", "home"], "/", "Dashboard"),
+];
+
 fn help_text() -> ChatResponse {
     ChatResponse {
         response: "Here's what I can help with:\n\n\
@@ -523,6 +590,8 @@ fn help_text() -> ChatResponse {
             • \"daily summary\" — full daily overview\n\
             • \"top selling\" — best sellers last 30 days\n\
             • \"cash sales\" / \"upi sales\" — by payment method\n\n\
+            **Navigation:**\n\
+            • \"open units\" / \"open products\" / \"go to sales\" — jump straight to a feature\n\n\
             **Suppliers:**\n\
             • \"suppliers\" — list all active suppliers\n\n\
             **General:**\n\
@@ -539,5 +608,52 @@ fn fallback(msg: &str) -> ChatResponse {
             msg
         ),
         actions: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_purchase_is_classified_as_open_feature() {
+        match classify_intent("open purchase") {
+            Intent::Open(feature) => assert_eq!(feature, "purchase"),
+            other => panic!("expected Intent::Open, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn open_the_units_strips_article() {
+        match classify_intent("open the units") {
+            Intent::Open(feature) => assert_eq!(feature, "units"),
+            other => panic!("expected Intent::Open, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn purchase_feature_maps_to_purchases_route() {
+        let found = FEATURE_ROUTES
+            .iter()
+            .find(|(keywords, _, _)| keywords.iter().any(|k| "purchase".contains(k)))
+            .expect("purchase must map to a route");
+        assert_eq!(found.1, "/purchases");
+    }
+
+    #[tokio::test]
+    async fn handle_open_purchase_returns_navigate_action() {
+        let res = handle_open("purchase").await.unwrap();
+        assert!(res.response.contains("Purchases"));
+        let actions = res.actions.expect("expected an action");
+        assert_eq!(actions.len(), 1);
+        assert_eq!(actions[0].action_type, "navigate");
+        assert_eq!(actions[0].params.as_ref().unwrap()["path"], "/purchases");
+    }
+
+    #[tokio::test]
+    async fn handle_open_unknown_feature_returns_hint() {
+        let res = handle_open("quantum waffle").await.unwrap();
+        assert!(res.response.contains("couldn't find a feature"));
+        assert!(res.actions.is_none());
     }
 }

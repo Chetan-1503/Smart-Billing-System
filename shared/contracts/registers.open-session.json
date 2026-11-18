@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Register session",
+  "description": "Cash register shift lifecycle: OPEN (opening cash) -> sales & cash movements -> CLOSE (counted/expected/variance) -> RECONCILE (manager review).",
+  "endpoints": {
+    "open": { "method": "POST", "path": "/registers", "body": "OpenRegisterRequest" },
+    "list": { "method": "GET", "path": "/registers?status=&from=&to=&cashier_id=&limit=", "response": "RegisterSession[]" },
+    "get": { "method": "GET", "path": "/registers/{id}", "response": "RegisterDetail" }
+  },
+  "definitions": {
+    "session_no": "SHIFT-YYYYMMDD-XXXXXX (server generated)",
+    "status_enum": ["OPEN", "CLOSED", "RECONCILED"],
+    "OpenRegisterRequest": {
+      "type": "object",
+      "properties": {
+        "opening_cash": { "type": "number", "description": "Cash counted in the drawer at start (default 0)." },
+        "terminal_code": { "type": ["string", "null"], "description": "Resolves terminal_id; auto-created if missing." },
+        "store_id": { "type": ["string", "null"], "format": "uuid", "description": "Defaults to the store bound to the authenticated user, then the first active store." },
+        "notes": { "type": ["string", "null"] }
+      },
+      "required": []
+    },
+    "RegisterSession": {
+      "type": "object",
+      "required": ["id", "session_no", "opening_cash", "status", "opened_at"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "session_no": { "type": "string" },
+        "store_id": { "type": ["string", "null"], "format": "uuid" },
+        "terminal_id": { "type": ["string", "null"], "format": "uuid" },
+        "cashier_id": { "type": ["string", "null"], "format": "uuid" },
+        "opened_at": { "type": "string", "format": "date-time" },
+        "opening_cash": { "type": "number", "description": "NUMERIC(14,2)." },
+        "closed_at": { "type": ["string", "null"], "format": "date-time" },
+        "closing_cash": { "type": ["number", "null"], "description": "Counted cash at close." },
+        "expected_cash": { "type": ["number", "null"], "description": "Computed from transactions, never user-entered." },
+        "variance": { "type": ["number", "null"], "description": "closing_cash - expected_cash." },
+        "status": { "enum": ["OPEN", "CLOSED", "RECONCILED"] },
+        "opened_by": { "type": ["string", "null"], "format": "uuid" },
+        "closed_by": { "type": ["string", "null"], "format": "uuid" },
+        "reconciled_by": { "type": ["string", "null"], "format": "uuid" },
+        "reconciled_at": { "type": ["string", "null"], "format": "date-time" },
+        "notes": { "type": ["string", "null"] }
+      }
+    },
+    "RegisterDetail": {
+      "type": "object",
+      "properties": {
+        "session": { "$ref": "#/definitions/RegisterSession" },
+        "breakdown": { "$ref": "registers.reconcile.json#/definitions/ExpectedBreakdown" },
+        "movements": { "$ref": "registers.cash-movement.json#/definitions/CashMovement" }
+      }
+    }
+  },
+  "invariants": [
+    "Only one OPEN session per cashier.",
+    "CLOSED and RECONCILED sessions are immutable.",
+    "Closing requires the session to be OPEN; reconciling requires it to be CLOSED.",
+    "Expected cash formula is authoritative (see registers.reconcile.json)."
+  ]
+}

@@ -20,7 +20,7 @@ export interface LabelOptions {
 }
 
 /** Renders one scannable label (header + Code128-B SVG + name + price). */
-export const BarcodeSvg: React.FC<{
+const BarcodeSvg: React.FC<{
   value: string;
   options: LabelOptions;
   name?: string;

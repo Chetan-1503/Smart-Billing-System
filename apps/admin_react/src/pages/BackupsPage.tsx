@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { DatabaseBackup, HardDriveDownload, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { BadgeCheck, DatabaseBackup, HardDriveDownload, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiClient } from '../api/client';
 import type { ApiResponse } from '../api/types';
 import { ErrorBanner, Modal, PageHeader } from '../components/ui';
@@ -13,6 +13,13 @@ interface BackupFile {
 interface BackupResult {
   filename: string;
   size_bytes: number;
+}
+
+interface VerifyResult {
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  status: 'VERIFIED' | 'FAILED';
 }
 
 const formatSize = (bytes: number): string => {
@@ -29,9 +36,26 @@ export const BackupsPage: React.FC = () => {
   const [restoring, setRestoring] = useState<BackupFile | null>(null);
   const [confirmName, setConfirmName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [verifying, setVerifying] = useState<BackupFile | null>(null);
+  const [verifyingBusy, setVerifyingBusy] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const verify = async (b: BackupFile) => {
+    setVerifying(b);
+    setVerifyingBusy(true);
+    setBanner('');
+    try {
+      const res = await apiClient.post<VerifyResult>(`/admin/backups/${encodeURIComponent(b.filename)}/verify`);
+      setVerifyResult(res.data);
+    } catch (e) {
+      setBanner(e instanceof Error ? e.message : 'Verification failed');
+    } finally {
+      setVerifyingBusy(false);
+    }
+  };
+
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const res = await apiClient.get<BackupFile[]>('/admin/backups');
       setBackups(res.data ?? []);
@@ -42,7 +66,7 @@ export const BackupsPage: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(false); }, [load]);
 
   const create = async () => {
     if (!window.confirm('Create a fresh database backup now?')) return;
@@ -120,13 +144,24 @@ export const BackupsPage: React.FC = () => {
                     <td style={{ color: 'var(--text-secondary)' }}>{b.created_at}</td>
                     <td>{formatSize(b.size_bytes)}</td>
                     <td>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => { setRestoring(b); setConfirmName(''); }}
-                      >
-                        <HardDriveDownload size={14} style={{ marginRight: 6 }} />
-                        Restore
-                      </button>
+                      <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+                        <button
+                          className="btn btn-secondary"
+                          onClick={() => verify(b)}
+                          disabled={verifyingBusy}
+                          title="Check archive integrity (sha256 + pg_restore --list)"
+                        >
+                          <ShieldCheck size={14} style={{ marginRight: 6 }} />
+                          Verify
+                        </button>
+                        <button
+                          className="btn btn-danger"
+                          onClick={() => { setRestoring(b); setConfirmName(''); }}
+                        >
+                          <HardDriveDownload size={14} style={{ marginRight: 6 }} />
+                          Restore
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -163,6 +198,32 @@ export const BackupsPage: React.FC = () => {
           >
             {busy ? 'Restoring…' : 'I understand — Restore Now'}
           </button>
+        </Modal>
+      )}
+
+      {verifying && (
+        <Modal title={`Verify ${verifying.filename}`} onClose={() => { setVerifying(null); setVerifyResult(null); }} width={640}>
+          {verifyingBusy ? (
+            <p style={{ color: 'var(--text-muted)' }}>Hashing and checking archive structure…</p>
+          ) : verifyResult ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', color: verifyResult.status === 'VERIFIED' ? 'var(--status-success)' : 'var(--status-error)', fontWeight: 600 }}>
+                <BadgeCheck size={20} />
+                {verifyResult.status === 'VERIFIED'
+                  ? 'Archive verified — pg_restore can read this dump and it has not been tampered with.'
+                  : 'Verification failed — do not rely on this backup.'}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 'var(--space-2)', fontSize: '0.875rem' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>SHA-256</span>
+                <code style={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>{verifyResult.sha256}</code>
+                <span style={{ color: 'var(--text-secondary)' }}>Size</span>
+                <code>{formatSize(verifyResult.size_bytes)}</code>
+              </div>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: 0 }}>
+                Every verification is stored in the backup_verifications table and written to the audit trail.
+              </p>
+            </div>
+          ) : null}
         </Modal>
       )}
     </div>

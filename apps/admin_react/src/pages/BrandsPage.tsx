@@ -3,7 +3,7 @@ import { Plus, Pencil, X, Award } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Brand } from '../api/types';
-import { formatDateTime } from '../components/ui';
+import { Modal, formatDateTime } from '../components/ui';
 
 export const BrandsPage: React.FC = () => {
   const { data: brands, refetch } = useApi<Brand[]>('/brands');
@@ -71,10 +71,8 @@ export const BrandsPage: React.FC = () => {
       </div>
 
       {modal && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal" style={{ width: 420 }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>{modal === 'create' ? 'New Brand' : 'Edit Brand'}</h3>
-            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Modal title={modal === 'create' ? 'New Brand' : 'Edit Brand'} onClose={() => setModal(null)} width={420}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
                 <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>NAME *</div>
                 <input className="input-field" style={{ width: '100%' }} value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} onKeyDown={e => e.key === 'Enter' && save()} />
@@ -87,9 +85,8 @@ export const BrandsPage: React.FC = () => {
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button>
               <button className="btn btn-primary" disabled={saving || !form.name.trim()} onClick={save}>{saving ? 'Saving...' : 'Save'}</button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

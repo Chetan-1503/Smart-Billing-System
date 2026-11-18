@@ -3,7 +3,7 @@ import { Plus, Pencil, X, Ruler } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { Unit } from '../api/types';
-import { formatDateTime } from '../components/ui';
+import { Modal, formatDateTime } from '../components/ui';
 
 export const UnitsPage: React.FC = () => {
   const { data: units, refetch } = useApi<Unit[]>('/units');
@@ -70,10 +70,8 @@ export const UnitsPage: React.FC = () => {
       </div>
 
       {modal && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal" style={{ width: 400 }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>{modal === 'create' ? 'New Unit' : 'Edit Unit'}</h3>
-            <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <Modal title={modal === 'create' ? 'New Unit' : 'Edit Unit'} onClose={() => setModal(null)} width={400}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
                 <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>NAME *</div>
                 <input className="input-field" style={{ width: '100%' }} placeholder="e.g. Kilograms" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
@@ -86,9 +84,8 @@ export const UnitsPage: React.FC = () => {
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn btn-secondary" onClick={() => setModal(null)}>Cancel</button>
               <button className="btn btn-primary" disabled={saving || !form.name.trim() || !form.abbreviation.trim()} onClick={save}>{saving ? 'Saving...' : 'Save'}</button>
-            </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

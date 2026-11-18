@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Partner ledgers (customer & supplier)",
+  "description": "Signed running-ledger for receivables (customers) and payables (suppliers), plus the purchase payment_status state machine.",
+  "endpoints": {
+    "customer_transactions": { "method": "GET", "path": "/customers/{id}/transactions", "response": "LedgerTxn[]" },
+    "customer_payment": { "method": "POST", "path": "/customers/{id}/payments", "body": "{ amount, notes? }", "auth": "ANY_AUTHENTICATED", "exchange": "Reduces customers.balance; writes a PAYMENT txn." },
+    "customer_adjustment": { "method": "POST", "path": "/customers/{id}/adjustments", "body": "{ amount, notes? }", "auth": "ANY_AUTHENTICATED", "exchange": "Positive increases receivable, negative decreases; amount must be non-zero." },
+    "supplier_payments_list": { "method": "GET", "path": "/suppliers/{id}/payments", "response": "SupplierPayment[]" },
+    "supplier_payment": { "method": "POST", "path": "/suppliers/{id}/payments", "body": "RecordSupplierPaymentRequest" }
+  },
+  "sign_convention": {
+    "description": "amount is signed on the ledger. Positive rows increase the running balance, negative rows decrease it.",
+    "customer": {
+      "SALE": "+", "PAYMENT": "-", "RETURN": "-", "ADJUSTMENT": "sign follows request"
+    },
+    "supplier": {
+      "PURCHASE": "+", "PAYMENT": "-", "PURCHASE_RETURN": "-"
+    }
+  },
+  "LedgerTxn": {
+    "type": "object",
+    "required": ["id", "customer_id", "transaction_type", "amount", "balance_after", "created_at"],
+    "properties": {
+      "id": { "type": "string", "format": "uuid" },
+      "customer_id": { "type": "string", "format": "uuid" },
+      "transaction_type": { "enum": ["SALE", "PAYMENT", "RETURN", "ADJUSTMENT"] },
+      "amount": { "type": "number", "description": "Signed (see sign_convention)." },
+      "balance_after": { "type": "number", "description": "Running balance snapshot AFTER this row (source of truth for reporting)." },
+      "reference_type": { "type": ["string", "null"], "description": "SALE / RETURN / etc." },
+      "reference_id": { "type": ["string", "null"], "format": "uuid" },
+      "notes": { "type": ["string", "null"] },
+      "created_at": { "type": "string", "format": "date-time" }
+    }
+  },
+  "RecordSupplierPaymentRequest": {
+    "type": "object",
+    "required": ["amount"],
+    "properties": {
+      "amount": { "type": "number", "exclusiveMinimum": 0 },
+      "payment_method": { "type": ["string", "null"], "enum": ["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE", "CREDIT"] },
+      "purchase_id": { "type": ["string", "null"], "format": "uuid", "description": "When set, recomputes that purchase's payment_status from SUM(supplier_payments.amount)." },
+      "reference": { "type": ["string", "null"], "description": "Cheque/UTR/transaction reference." },
+      "recorded_by": { "type": ["string", "null"], "format": "uuid" }
+    }
+  },
+  "SupplierPayment": {
+    "type": "object",
+    "required": ["id", "supplier_id", "payment_no", "amount", "payment_method", "paid_at"],
+    "properties": {
+      "id": { "type": "string", "format": "uuid" },
+      "supplier_id": { "type": "string", "format": "uuid" },
+      "purchase_id": { "type": ["string", "null"], "format": "uuid" },
+      "payment_no": { "type": "string", "description": "SUPPAY-XXXXXXXX (auto)" },
+      "amount": { "type": "number" },
+      "payment_method": { "type": "string" },
+      "reference": { "type": ["string", "null"] },
+      "paid_at": { "type": "string", "format": "date-time" }
+    }
+  },
+  "purchase_payment_status": {
+    "enum": ["PENDING", "PARTIAL", "PAID"],
+    "rule": "PAID if SUM(supplier_payments.amount) + 1e-9 >= grand_total else PARTIAL. PENDING is the initial value."
+  },
+  "invariants": [
+    "customers.balance and suppliers.outstanding_amount are cached running balances; they move in the SAME transaction as the ledger row so no drift is possible.",
+    "Balance can never go negative: decrements use GREATEST(0, ...).",
+    "Every ledger insert records balance_after from the freshly-updated cached value.",
+    "A CREDIT sale (payment_split.credit > 0 and/or payment_method=CREDIT) raises the customer receivable and persists customer_id on the sale row."
+  ]
+}

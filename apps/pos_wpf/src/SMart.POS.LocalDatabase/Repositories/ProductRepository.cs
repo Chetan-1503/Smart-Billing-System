@@ -43,20 +43,6 @@ public sealed class ProductRepository : IProductRepository
         return await reader.ReadAsync(ct) ? Read(reader) : null;
     }
 
-    public async Task<Product?> GetBySkuAsync(string sku, CancellationToken ct = default)
-    {
-        using var connection = _factory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active
-            FROM products WHERE sku = $sku
-            """;
-        command.Parameters.AddWithValue("$sku", sku);
-
-        using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? Read(reader) : null;
-    }
-
     public async Task<List<Product>> SearchAsync(string query, int limit = 50, CancellationToken ct = default)
     {
         var results = new List<Product>();
@@ -102,28 +88,6 @@ public sealed class ProductRepository : IProductRepository
         return results;
     }
 
-    public async Task UpsertAsync(Product product, CancellationToken ct = default)
-    {
-        using var connection = _factory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            INSERT INTO products (id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active)
-            VALUES ($id, $sku, $barcode, $name, $mrp, $cost, $sell, $gst, $stock, $active)
-            ON CONFLICT(id) DO UPDATE SET
-                sku = excluded.sku,
-                barcode = excluded.barcode,
-                name = excluded.name,
-                mrp = excluded.mrp,
-                cost_price = excluded.cost_price,
-                selling_price = excluded.selling_price,
-                gst_rate = excluded.gst_rate,
-                stock_quantity = excluded.stock_quantity,
-                is_active = excluded.is_active
-            """;
-        AddParameters(command, product);
-        await command.ExecuteNonQueryAsync(ct);
-    }
-
     public async Task UpsertManyAsync(IEnumerable<Product> products, CancellationToken ct = default)
     {
         using var connection = _factory.CreateConnection();
@@ -151,14 +115,6 @@ public sealed class ProductRepository : IProductRepository
         }
 
         transaction.Commit();
-    }
-
-    public async Task ClearAsync(CancellationToken ct = default)
-    {
-        using var connection = _factory.CreateConnection();
-        using var command = connection.CreateCommand();
-        command.CommandText = "DELETE FROM products";
-        await command.ExecuteNonQueryAsync(ct);
     }
 
     public async Task<int> AdjustStockAsync(Guid productId, int quantityChange, CancellationToken ct = default)

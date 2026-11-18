@@ -178,6 +178,50 @@ pub async fn record_supplier_payment(
     .execute(&mut *tx)
     .await?;
 
+    // Post the payment to the supplier's running ledger.
+    sqlx::query(
+        r#"
+        INSERT INTO supplier_transactions
+            (supplier_id, transaction_type, amount, balance_after, reference_type, reference_id, created_by)
+        VALUES ($1, 'PAYMENT', -$2, (SELECT outstanding_amount FROM suppliers WHERE id = $1), 'SUPPLIER_PAYMENT', $3, $4)
+        "#,
+    )
+    .bind(supplier_id)
+    .bind(req.amount)
+    .bind(payment.id)
+    .bind(req.recorded_by)
+    .execute(&mut *tx)
+    .await?;
+
+    // Keep the purchase's payment_status in sync: PAID / PARTIAL / PENDING.
+    if let Some(purchase_id) = req.purchase_id {
+        let row: Option<(f64, f64)> = sqlx::query_as(
+            r#"
+            SELECT p.grand_total,
+                   COALESCE((SELECT SUM(sp.amount)::float8 FROM supplier_payments sp WHERE sp.purchase_id = p.id), 0.0)::float8
+            FROM purchases p WHERE p.id = $1
+            "#,
+        )
+        .bind(purchase_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((grand_total, paid)) = row {
+            let status = if paid + 1e-9 >= grand_total {
+                "PAID"
+            } else {
+                "PARTIAL"
+            };
+            sqlx::query(
+                "UPDATE purchases SET payment_status = $2, updated_at = now() WHERE id = $1",
+            )
+            .bind(purchase_id)
+            .bind(status)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
     tx.commit().await?;
 
     Ok(ApiResponse::ok_with_message(payment, "Supplier payment recorded"))

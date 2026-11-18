@@ -49,18 +49,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const login = async (credentials: LoginRequest) => {
-    try {
-      const response = await apiClient.post<TokenResponse>('/auth/login', credentials) as any;
-      if (response.access_token) {
-        localStorage.setItem('access_token', response.access_token);
-        localStorage.setItem('refresh_token', response.refresh_token);
-        setUser({
-          user_id: response.username,
-          role: (response.role ?? '').toUpperCase(),
-        });
-      }
-    } catch (error) {
-      throw error;
+    const response = await apiClient.post<TokenResponse>('/auth/login', credentials) as any;
+    if (response.access_token) {
+      localStorage.setItem('access_token', response.access_token);
+      localStorage.setItem('refresh_token', response.refresh_token);
+      setUser({
+        user_id: response.username,
+        role: (response.role ?? '').toUpperCase(),
+      });
     }
   };
 

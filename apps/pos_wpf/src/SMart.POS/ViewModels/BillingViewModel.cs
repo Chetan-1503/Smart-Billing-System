@@ -311,25 +311,6 @@ public sealed class BillingViewModel : ViewModelBase
         OnCartChanged();
     }
 
-    public async Task<bool> FindReturnProductAsync(string search, CancellationToken ct = default)
-    {
-        var product = await _catalog.FindByBarcodeAsync(search, ct);
-        if (product is null)
-        {
-            var results = await _catalog.SearchAsync(search, limit: 1, ct);
-            product = results.FirstOrDefault();
-        }
-
-        if (product is null)
-        {
-            StatusMessage = $"No product for '{search}'";
-            return false;
-        }
-
-        SelectReturnProduct(product);
-        return true;
-    }
-
     public void AddToCart(Product product)
     {
         _cart.Add(product);
@@ -407,21 +388,6 @@ public sealed class BillingViewModel : ViewModelBase
     {
         SelectedPaymentMethod = SelectedPaymentMethod == "UPI" ? "CARD" : "UPI";
         StatusMessage = $"Online method: {SelectedPaymentMethod}. Enter amount.";
-    }
-
-    public void FocusCashPaymentRequested() => PaymentEntryRequired?.Invoke("CASH");
-
-    public void FocusSearchRequested() => FocusRequested?.Invoke();
-
-    public async Task<bool> CompleteReturnOrSaleAsync()
-    {
-        if (IsReturnMode)
-        {
-            await ProcessReturnAsync();
-            return false;
-        }
-
-        return await CompleteSaleAsync();
     }
 
     public void CancelReturn()

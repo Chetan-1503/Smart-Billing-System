@@ -16,6 +16,16 @@ use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
 
+const VELOCITY_CTE: &str = r#"recent AS (
+            SELECT p.id AS product_id,
+                   SUM(si.quantity) AS units
+            FROM sale_items si
+            JOIN sales s ON s.id = si.sale_id
+            JOIN products p ON p.sku = si.sku
+            WHERE s.created_at >= now() - INTERVAL '30 days'
+            GROUP BY p.id
+        )"#;
+
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/analytics/velocity", get(velocity_report))
@@ -29,7 +39,7 @@ pub struct VelocityRow {
     pub sku: String,
     pub name: String,
     pub category: Option<String>,
-    pub stock_quantity: i32,
+    pub stock_quantity: f64,
     pub units_30d: f64,
     pub avg_daily_units: f64,
     pub velocity: String,
@@ -41,7 +51,7 @@ pub struct ReorderRow {
     pub sku: String,
     pub name: String,
     pub category: Option<String>,
-    pub stock_quantity: i32,
+    pub stock_quantity: f64,
     pub avg_daily_units: f64,
     /// stock / avg daily units; NULL when the item never sells.
     pub days_of_cover: Option<f64>,
@@ -55,17 +65,9 @@ pub async fn velocity_report(
 ) -> Result<Json<ApiResponse<Vec<VelocityRow>>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    let rows = sqlx::query_as::<_, VelocityRow>(
+    let sql = format!(
         r#"
-        WITH recent AS (
-            SELECT p.id AS product_id,
-                   SUM(si.quantity) AS units
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            JOIN products p ON p.sku = si.sku
-            WHERE s.created_at >= now() - INTERVAL '30 days'
-            GROUP BY p.id
-        )
+        WITH {VELOCITY_CTE}
         SELECT
             p.id       AS product_id,
             p.sku,
@@ -86,9 +88,10 @@ pub async fn velocity_report(
         WHERE p.is_active = TRUE
         ORDER BY units_30d DESC, p.name
         "#,
-    )
-    .fetch_all(pool)
-    .await?;
+    );
+    let rows = sqlx::query_as::<_, VelocityRow>(&sql)
+        .fetch_all(pool)
+        .await?;
 
     Ok(ApiResponse::list(rows))
 }
@@ -99,17 +102,9 @@ pub async fn reorder_suggestions(
     let pool = require_pool(&state.pool)?;
 
     // Coverage horizon: 14 days ahead + min-stock safety buffer.
-    let rows = sqlx::query_as::<_, ReorderRow>(
+    let sql = format!(
         r#"
-        WITH recent AS (
-            SELECT p.id AS product_id,
-                   SUM(si.quantity) AS units
-            FROM sale_items si
-            JOIN sales s ON s.id = si.sale_id
-            JOIN products p ON p.sku = si.sku
-            WHERE s.created_at >= now() - INTERVAL '30 days'
-            GROUP BY p.id
-        ),
+        WITH {VELOCITY_CTE},
         scored AS (
             SELECT
                 p.id          AS product_id,
@@ -134,7 +129,7 @@ pub async fn reorder_suggestions(
             *,
             CASE WHEN avg_daily_units > 0 THEN stock_quantity::float8 / avg_daily_units ELSE NULL END AS days_of_cover,
             GREATEST(
-                CEIL(avg_daily_units * 14 + min_stock_level)::int - stock_quantity,
+                CEIL(avg_daily_units * 14 + min_stock_level - stock_quantity)::int,
                 0
             ) AS suggested_order_qty
         FROM scored
@@ -143,9 +138,10 @@ pub async fn reorder_suggestions(
         ORDER BY days_of_cover ASC NULLS LAST, avg_daily_units DESC
         LIMIT 100
         "#,
-    )
-    .fetch_all(pool)
-    .await?;
+    );
+    let rows = sqlx::query_as::<_, ReorderRow>(&sql)
+        .fetch_all(pool)
+        .await?;
 
     Ok(ApiResponse::list(rows))
 }

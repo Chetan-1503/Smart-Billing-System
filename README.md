@@ -43,13 +43,13 @@ Offline-first retail operating system for local marts, supermarkets, wholesale s
 smart_billing/
 ├── apps/
 │   ├── pos_wpf/              # C# WPF desktop shell + POS billing (.NET 9)
-│   ├── mobile_flutter/       # Flutter mobile app (inventory/scanning)
+│   ├── smart_mobile/         # Flutter mobile app (inventory/scanning)
 │   └── admin_react/          # React + TypeScript admin dashboard
 ├── services/
 │   ├── rust_api/             # Rust + Axum backend API
-│   │   ├── schema/           # Migrations 001–010 (apply in order)
+│   │   ├── schema/           # Migrations 001–014 (apply in order)
 │   │   └── src/
-│   └── python_analytics/     # Python forecasting & BI service
+│   └── analytics/            # Analytics service (Python FastAPI, :8100)
 ├── shared/
 │   └── contracts/            # Cross-service payload schemas
 ├── infra/                    # Docker + infrastructure configs
@@ -63,24 +63,26 @@ smart_billing/
     WPF shell ─ native BillingView
         └─ WebView2 ⇄ React Admin UI
                     │
-        Flutter mobile ──┘
+Flutter mobile ──┘
                  │
                  ▼
           RUST + AXUM API  (JWT + RBAC on every route)
                  │
      ┌───────────┼─────────────┐
      ▼           ▼             ▼
- PostgreSQL   Redis      Sync Engine (SQLite ↔ PG)
+ PostgreSQL   Redis*      Sync Engine (SQLite ↔ PG)
      │
      ▼
-Python Analytics → ML Forecasting
+ Analytics — Rust velocity/reorder (in rust_api :8000) + Python ML service (:8100)
 ```
+
+*Redis ships in `infra/docker-compose.yml` for optional use; the API does not depend on it today.
 
 ## Running Locally
 
 1. **Database**: PostgreSQL 18 at `127.0.0.1`, database `smart_billing`. Apply migrations in order:
    ```
-   psql -U postgres -d smart_billing -f services/rust_api/schema/00N_*.sql   (001…012)
+   psql -U postgres -d smart_billing -f services/rust_api/schema/00N_*.sql   (001…014)
    ```
 2. **API**: `cargo run` in `services/rust_api` (listens on :8000).
 3. **Admin UI**: `npm run build && npm run preview -- --port 4173` in `apps/admin_react`.
@@ -104,4 +106,4 @@ Default seeded login: `admin` / `admin123` (change in production).
 4. ✅ **Inventory** — Products, stock, purchases, suppliers, returns, expenses, stock counts, product history
 5. ✅ **Admin Dashboard** — P/L breakdown, CSV exports, reorder alerts, backups/restore screen
 6. ✅ **Reliability** — SSO token handoff to embedded dashboard (WebView2), pg_dump/pg_restore backup module (`BACKUP_RESTORE` permission)
-7. ✅ **Analytics** — `v_fact_sales` mart for Python, velocity classification + reorder suggestions endpoints, live Insights panels (Python ML service can consume the same mart)
+7. ✅ **Analytics** — `v_fact_sales` mart, velocity classification + reorder suggestion endpoints, live Insights panels (`services/analytics` :8100)

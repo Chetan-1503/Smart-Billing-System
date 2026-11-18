@@ -205,7 +205,7 @@
                                      Style="{StaticResource SearchBoxStyle}"
                                      FontSize="15"
                                      Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                     KeyDown="SearchBox_KeyDown"
+                                     PreviewKeyDown="SearchBox_KeyDown"
                                      TextChanged="SearchBox_TextChanged"
                                      Tag="Scan barcode or enter item name / code   ·   F12 Search" />
                             <Button Grid.Column="2"
@@ -228,24 +228,29 @@
                                     Width="520"
                                     MaxHeight="300"
                                     Padding="4">
-                                <ListBox x:Name="SearchResultsList"
-                                         ItemsSource="{Binding SearchResults}"
-                                         Background="Transparent"
-                                         BorderThickness="0"
-                                         PreviewKeyDown="SearchResultsList_KeyDown"
-                                         MouseDoubleClick="SearchResultsList_MouseDoubleClick">
+<ListBox x:Name="SearchResultsList"
+                                          ItemsSource="{Binding SearchResults}"
+                                          AlternationCount="100"
+                                          Background="Transparent"
+                                          BorderThickness="0"
+                                          PreviewKeyDown="SearchResultsList_KeyDown"
+                                          MouseDoubleClick="SearchResultsList_MouseDoubleClick">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
                                             <Grid Margin="8,6">
                                                 <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="28" />
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel>
+                                                <TextBlock Text="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource PlusOne}}"
+                                                           FontSize="11" Foreground="{DynamicResource TextMuted}"
+                                                           VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1">
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
                                                     <TextBlock Text="{Binding Sku}" FontSize="11" Foreground="{DynamicResource TextMuted}" />
                                                 </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="{Binding SellingPrice, StringFormat=₹{0:0.00}}" FontWeight="Bold" Foreground="{DynamicResource AccentPrimary}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2" Text="{Binding SellingPrice, StringFormat=₹{0:0.00}}" FontWeight="Bold" Foreground="{DynamicResource AccentPrimary}" VerticalAlignment="Center" />
                                             </Grid>
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
@@ -274,16 +279,16 @@
                                     </Style>
                                 </DataGrid.RowStyle>
                                 <DataGrid.Columns>
-                                    <DataGridTemplateColumn Header="#" Width="44">
-                                        <DataGridTemplateColumn.CellTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding Path=(ItemsControl.AlternationIndex), Converter={StaticResource PlusOne}}"
-                                                           HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource TextMuted}" />
-                                            </DataTemplate>
-                                        </DataGridTemplateColumn.CellTemplate>
-                                    </DataGridTemplateColumn>
+<DataGridTemplateColumn Header="SR NO" Width="56">
+                                         <DataGridTemplateColumn.CellTemplate>
+                                             <DataTemplate>
+                                                 <TextBlock Text="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=DataGridRow}, Converter={StaticResource PlusOne}}"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            Foreground="{DynamicResource TextMuted}" />
+                                             </DataTemplate>
+                                         </DataGridTemplateColumn.CellTemplate>
+                                     </DataGridTemplateColumn>
 
                                     <DataGridTemplateColumn Header="ITEM NAME" Width="*">
                                         <DataGridTemplateColumn.CellTemplate>

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     extract::{Path, State},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use chrono::{DateTime, Utc};
@@ -19,6 +19,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/customers", get(list_customers).post(create_customer))
         .route("/customers/{id}", get(get_customer).put(update_customer).delete(delete_customer))
         .route("/customers/{id}/transactions", get(list_customer_transactions))
+        .route("/customers/{id}/payments", post(record_customer_payment))
+        .route("/customers/{id}/adjustments", post(record_customer_adjustment))
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -32,6 +34,8 @@ pub struct Customer {
     pub gstin: Option<String>,
     pub loyalty_points: i32,
     pub total_purchases: f64,
+    pub balance: f64,
+    pub credit_limit: Option<f64>,
     pub is_active: bool,
     pub created_at: DateTime<Utc>,
 }
@@ -46,7 +50,7 @@ pub struct CreateCustomerRequest {
 }
 
 const CUSTOMER_COLUMNS: &str =
-    "id, code, name, phone, email, address, gstin, loyalty_points, total_purchases, is_active, created_at";
+    "id, code, name, phone, email, address, gstin, loyalty_points, total_purchases, balance::float8 AS balance, credit_limit::float8 AS credit_limit, is_active, created_at";
 
 pub async fn list_customers(
     State(state): State<Arc<AppState>>,
@@ -138,6 +142,121 @@ pub async fn list_customer_transactions(
     .await?;
 
     Ok(ApiResponse::list(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecordCustomerPaymentRequest {
+    pub amount: f64,
+    pub notes: Option<String>,
+}
+
+pub async fn record_customer_payment(
+    State(state): State<Arc<AppState>>,
+    auth: crate::middleware::auth_guard::AuthUser,
+    Path(customer_id): Path<Uuid>,
+    Json(req): Json<RecordCustomerPaymentRequest>,
+) -> Result<Json<ApiResponse<CustomerTransaction>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let user = Uuid::parse_str(&auth.claims.sub).ok();
+
+    if req.amount <= 0.0 {
+        return Err(AppError::BadRequest("Payment amount must be positive".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let exists = sqlx::query_scalar::<_, Uuid>("SELECT id FROM customers WHERE id = $1 AND is_active = TRUE")
+        .bind(customer_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Customer not found".to_string()));
+    }
+
+    // Reduce the customer's receivable and return the new balance.
+    let new_balance: f64 =
+        sqlx::query_scalar("UPDATE customers SET balance = GREATEST(0, balance - $1), updated_at = now() WHERE id = $2 RETURNING balance::float8")
+            .bind(req.amount)
+            .bind(customer_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    let txn = sqlx::query_as::<_, CustomerTransaction>(
+        r#"
+        INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, notes, created_by)
+        VALUES ($1, 'PAYMENT', -$2, $3, 'MANUAL', $4, $5)
+        RETURNING id, customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes, created_at
+        "#,
+    )
+    .bind(customer_id)
+    .bind(req.amount)
+    .bind(new_balance)
+    .bind(&req.notes)
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok_with_message(txn, "Customer payment recorded"))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecordCustomerAdjustmentRequest {
+    pub amount: f64,
+    pub notes: Option<String>,
+}
+
+pub async fn record_customer_adjustment(
+    State(state): State<Arc<AppState>>,
+    auth: crate::middleware::auth_guard::AuthUser,
+    Path(customer_id): Path<Uuid>,
+    Json(req): Json<RecordCustomerAdjustmentRequest>,
+) -> Result<Json<ApiResponse<CustomerTransaction>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+    let user = Uuid::parse_str(&auth.claims.sub).ok();
+
+    if req.amount == 0.0 {
+        return Err(AppError::BadRequest("Adjustment amount must be non-zero".to_string()));
+    }
+
+    let mut tx = pool.begin().await?;
+
+    let exists = sqlx::query_scalar::<_, Uuid>("SELECT id FROM customers WHERE id = $1 AND is_active = TRUE")
+        .bind(customer_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Customer not found".to_string()));
+    }
+
+    // Positive adjustment increases the receivable; negative reduces it.
+    let new_balance: f64 = sqlx::query_scalar(
+        "UPDATE customers SET balance = GREATEST(0, balance + $1), updated_at = now() WHERE id = $2 RETURNING balance::float8",
+    )
+    .bind(req.amount)
+    .bind(customer_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let txn = sqlx::query_as::<_, CustomerTransaction>(
+        r#"
+        INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, notes, created_by)
+        VALUES ($1, 'CREDIT_NOTE', $2, $3, 'MANUAL', $4, $5)
+        RETURNING id, customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes, created_at
+        "#,
+    )
+    .bind(customer_id)
+    .bind(req.amount)
+    .bind(new_balance)
+    .bind(&req.notes)
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(ApiResponse::ok_with_message(txn, "Customer adjustment recorded"))
 }
 
 #[derive(Debug, Deserialize)]

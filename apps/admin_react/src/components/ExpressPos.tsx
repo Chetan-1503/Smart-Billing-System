@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
+import { formatMoney as money } from './ui';
 import type { Product } from '../api/types';
 
 interface CartLine {
@@ -19,8 +20,6 @@ interface HeldBill {
 
 const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD'] as const;
 type PayMethod = (typeof PAYMENT_METHODS)[number];
-
-const money = (v: number) => `₹${v.toFixed(2)}`;
 
 const decodeJwtSub = (): string => {
   try {
@@ -47,6 +46,7 @@ export const ExpressPos: React.FC = () => {
   const [held, setHeld] = useState<HeldBill[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
+  const [active, setActive] = useState(0);
 
   // ── Search ────────────────────────────────────────────────────────────────
   const matches = useMemo(() => {
@@ -113,7 +113,7 @@ export const ExpressPos: React.FC = () => {
     setAmountDirty(false);
   }, [cart, phone, total, units]);
 
-  const restoreHeld = (idx: number) => {
+  const restoreHeld = useCallback((idx: number) => {
     const h = held[idx];
     if (!h) return;
     setHeld((list) => list.filter((_, i) => i !== idx));
@@ -121,7 +121,7 @@ export const ExpressPos: React.FC = () => {
     setPhone(h.phone);
     setAmountDirty(false);
     setAmount('');
-  };
+  }, [held]);
 
   const completeSale = useCallback(async () => {
     if (cart.length === 0 || saving || receipt) return;
@@ -208,7 +208,7 @@ export const ExpressPos: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [matches, addToCart, newBill, holdBill, completeSale, held]);
+  }, [matches, addToCart, newBill, holdBill, completeSale, restoreHeld, held]);
 
   // ── Receipt overlay ───────────────────────────────────────────────────────
   if (receipt) {
@@ -257,9 +257,17 @@ export const ExpressPos: React.FC = () => {
             style={{ height: 44, fontSize: '1rem', flex: 1 }}
             placeholder="Scan barcode or enter item name / code   (. = cash · .. = online)"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setActive(0); }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && matches.length > 0) addToCart(matches[0]);
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (matches.length > 0) setActive((a) => Math.min(a + 1, matches.length - 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((a) => Math.max(a - 1, 0));
+              } else if (e.key === 'Enter') {
+                if (matches[active]) addToCart(matches[active]);
+              }
             }}
           />
           <button
@@ -277,20 +285,26 @@ export const ExpressPos: React.FC = () => {
             marginTop: 6, border: '1px solid var(--border-light)', borderRadius: 10,
             overflow: 'hidden', boxShadow: 'var(--shadow-lg)', background: 'var(--bg-surface)',
           }}>
-            {matches.map((p) => (
+            {matches.map((p, idx) => (
               <button
                 key={p.id}
+                onMouseEnter={() => setActive(idx)}
                 onClick={() => addToCart(p)}
                 style={{
                   display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10,
                   width: '100%', padding: '9px 13px', border: 'none',
-                  background: 'transparent', cursor: 'pointer', textAlign: 'left',
+                  background: active === idx ? 'var(--bg-surface-hover)' : 'transparent',
+                  borderLeft: active === idx ? '4px solid var(--accent-primary)' : '4px solid transparent',
+                  cursor: 'pointer', textAlign: 'left',
                 }}
               >
-                <span>
-                  <span style={{ display: 'block', fontSize: '0.86rem', fontWeight: 600 }}>{p.name}</span>
-                  <span style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                    {p.sku}{p.barcode ? ` · ${p.barcode}` : ''} · stock {p.stock_quantity}
+                <span style={{ display: 'flex', gap: 10, alignItems: 'baseline', minWidth: 0 }}>
+                  <span className="tnum" style={{ width: 18, textAlign: 'right', color: 'var(--text-muted)', fontSize: '0.78rem', flexShrink: 0 }}>{idx + 1}</span>
+                  <span style={{ minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: '0.86rem', fontWeight: 600 }}>{p.name}</span>
+                    <span style={{ fontFamily: 'monospace', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      {p.sku}{p.barcode ? ` · ${p.barcode}` : ''} · stock {p.stock_quantity}
+                    </span>
                   </span>
                 </span>
                 <span className="tnum" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{money(p.selling_price)}</span>
@@ -304,7 +318,7 @@ export const ExpressPos: React.FC = () => {
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ width: 40 }}>#</th>
+                <th style={{ width: 56, textAlign: 'center' }}>SR NO</th>
                 <th>ITEM NAME</th>
                 <th style={{ width: 110 }}>SKU / CODE</th>
                 <th style={{ width: 90 }}>QTY</th>
@@ -318,7 +332,7 @@ export const ExpressPos: React.FC = () => {
             <tbody>
               {cart.map((l, i) => (
                 <tr key={l.product.id}>
-                  <td style={{ color: 'var(--text-muted)' }}>{i + 1}</td>
+                  <td style={{ color: 'var(--text-muted)', textAlign: 'center' }}>{i + 1}</td>
                   <td style={{ fontWeight: 600 }}>{l.product.name}</td>
                   <td style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{l.product.sku}</td>
                   <td>

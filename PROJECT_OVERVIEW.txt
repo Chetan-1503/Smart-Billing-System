@@ -1,0 +1,879 @@
+================================================================================
+                        S-MART ERP / POS — PROJECT OVERVIEW
+================================================================================
+  Single-file reference for the whole smart_billing project.
+  Primary focus: THE DATA MODELS (database tables, columns, types,
+  relationships), plus architecture, API surface, and every app in the repo.
+  Written: 2026-08-30. Source of truth = services/rust_api/schema/ migrations
+  (001 .. 014) and the Rust modules in services/rust_api/src.
+================================================================================
+
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+  0. What this project is
+  1. Tech stack
+  2. Repository layout
+  3. High-level architecture
+  4. Enforced data rules (money types, integrity, FEFO, idempotency)
+  5. THE MODELS — every database table, grouped by domain
+     5.1 Identity & Access (RBAC)
+     5.2 Stores, Terminals, Units
+     5.3 Product Catalog
+     5.4 Inventory (stock + batch/lot + ledgers + counts)
+     5.5 Billing / Sales
+     5.6 Payments
+     5.7 Purchases (goods receipt + batch assignment)
+     5.8 Returns (sales returns)
+     5.9 Purchase Returns
+     5.10 Partners — Suppliers (+ payment/ledger)
+     5.11 Partners — Customers (+ ledger/payment/adjustment)
+     5.12 Cash Registers / Shift Reconciliation
+     5.13 Expenses
+     5.14 Taxes & Discounts
+     5.15 Offline Sync (events, idempotency, diagnostics)
+     5.16 Audit Trail
+     5.17 Backup Verification
+     5.18 Analytics views (reporting/ML mart)
+  6. Numeric/money type history (007 vs 014) — why both exist
+  7. API endpoints (by module)
+  8. The clients
+     8.1 Windows POS (C# + WPF)
+     8.2 React Admin
+     8.3 Flutter Mobile
+  9. Real-time events (WebSocket)
+ 10. Offline flow & sync engine
+ 11. Testing
+ 12. Configuration & running
+ 13. Migration map (001-014)
+
+
+================================================================================
+  0. WHAT THIS PROJECT IS
+================================================================================
+S-Mart is a complete, on-premise retail ERP / billing system with:
+
+  * A Windows point-of-sale (POS) counter app (C# WPF) with hardware support
+    (barcode scanner, receipt/label printers, cash drawer) and OFFLINE billing
+    via a local SQLite queue.
+  * A Flutter mobile app for warehouse/stock work (scan, stock audits, batch
+    expiry tracking, stock adjustments) with offline event sync.
+  * A React admin web dashboard for owners/managers (sales, reports, partner
+    ledgers, registers reconciliation, backup verify, product admin, sync
+    diagnostics).
+  * A Rust (Axum/Tokio/sqlx) backend that is the ONLY thing that talks to
+    PostgreSQL. PostgreSQL is the single source of truth.
+  * A Python analytics service (out of the critical billing path) for
+    forecasting / BI (consumes the v_fact_sales / v_daily_product_sales views).
+
+It supports multiple POS counters, weighted products (sold by kg with decimal
+precision), batch/lot tracking with FEFO (first-expiry-first-out) stock
+consumption, cash register shift reconciliation, customer & supplier running
+ledgers, credit sales, GST, and an idempotent offline sync engine.
+
+
+================================================================================
+  1. TECH STACK
+================================================================================
+  Primary database .... PostgreSQL 18   (source of truth)
+  Offline database .... SQLite          (POS cache + sync queue)
+  Backend ............. Rust + Axum + Tokio + sqlx (runtime queries, no ORM)
+  JWT ................. access + refresh tokens (HS256)
+  Windows POS ......... C# + .NET + WPF
+  Web admin ........... React + TypeScript + Vite
+  Mobile .............. Flutter + Dart
+  Real-time ........... WebSocket (in-process broadcast channel)
+  Analytics / ML ...... Python (separate service, reads Postgres views)
+  Tests ............... Rust integration tests against smart_billing_test
+
+
+================================================================================
+  2. REPOSITORY LAYOUT
+================================================================================
+  apps/
+    admin_react/          React + Vite admin dashboard
+    pos_wpf/              Windows POS (C# .NET WPF, SMart.POS)
+    smart_mobile/         Flutter mobile app
+  services/
+    rust_api/             The backend (Axum). Holds schema/ migrations too.
+    analytics/            Analytics service (Python FastAPI, :8100)
+  shared/
+    contracts/            JSON contract docs shared by all clients/backend
+                            (api-response, registers, inventory ledger/batches,
+                             partner ledgers, sync event, admin backups, README)
+  scripts/                backup_db.ps1, restore_drill.ps1, health_check.ps1,
+                          init_test_db.ps1, load_test.py
+  docs/                   architecture.md (the design document)
+  backups/                pg_dump output location (created by admin API)
+  infra/                  deployment/infra notes (docker-compose)
+  logs/                   server logs
+
+
+================================================================================
+  3. HIGH-LEVEL ARCHITECTURE
+================================================================================
+        ┌─────────────────────────────┐
+        │       PostgreSQL DB         │  SOURCE OF TRUTH
+        └──────────────┬──────────────┘
+                       │ (only the backend speaks to it)
+        ┌──────────────▼──────────────┐
+        │    Rust API (Axum/Tokio)    │  business layer + RBAC + JWT + WS
+        └──────┬──────────┬───────────┴─── realtime broadcast ───┐
+               │          │                                     │
+    ┌──────────▼───┐ ┌───▼────────────┐                   ┌─────▼─────┐
+    │ Windows POS  │ │ React Admin    │  WebSocket       │ Flutter   │
+    │ C# WPF       │ │ Dashboard      │◄──────────────── │ Mobile    │
+    └──────┬───────┘ └────────────────┘                   └───────────┘
+           │
+        SQLite (offline cache + pending-txn queue → sync engine → backend)
+
+Principle: clients NEVER touch Postgres. Stock is decided ONLY inside server
+transactions (never client-side). A sale is one atomic DB transaction:
+  create sale → create sale_items → FEFO-deduct stock → write inventory
+  ledger rows → create payment → update customer ledger → audit → COMMIT.
+
+Real-time: handlers `publish()` events (SALE_CREATED, STOCK_UPDATED,
+PRODUCT_UPDATED, ...) onto an in-process tokio broadcast channel; clients
+subscribe over WebSocket (/ws).
+
+
+================================================================================
+  4. ENFORCED DATA RULES
+================================================================================
+  * Money in new-column NUMERIC(14,2)/(12,2); legacy money columns became
+    DOUBLE PRECISION (see §6). Backend decodes NUMERIC via explicit ::float8
+    casts; quantity columns are DOUBLE PRECISION to support weighted items.
+  * Balance integrity: customer.balance / supplier outstanding are cached
+    running balances maintained inside the same transaction as the ledger row.
+    Balances are clamped with GREATEST(0, ...) — never negative.
+  * Sales return recommended ≥0; purchases.payment_status recomputed from
+    SUM(supplier_payments) vs grand_total.
+  * FEFO inventory: deduct_fefo() consumes lanes ordered by
+    (expiry IS NULL) ASC, expiry ASC NULLS LAST, created_at ASC under FOR
+    UPDATE row locks → no over-selling. Returns/cancels restore the exact
+    lanes that were consumed. Batch lanes live in inventory_batches.
+  * Sync idempotency: sync_events.aggregate_id = client event_id, plus a hard
+    UNIQUE(aggregate_id) in migration 004 → duplicates are skipped and counted
+    as skipped_duplicates. STOCK_ADJUSTED applies a signed DELTA (never
+    last-write-wins).
+  * Positions: the wide quantity columns (INT originals) were widened to
+    DOUBLE PRECISION exactly (ALTER ... TYPE ... USING x::double precision).
+  * Non-destructive: every migration is additive/rewidening; no destructive
+    drop of business data (014 drops/recreates only views).
+
+
+================================================================================
+  5. THE MODELS — every table, every column
+================================================================================
+Legend: PK = primary key, FK(x) = foreign key to table x, UQ = unique,
+NN = not null. All ids are UUID (gen_random_uuid default). All timestamps are
+TIMESTAMPTZ with now() default unless noted. "SYSTEM" = the user row at the
+nil UUID used by the offline sync engine.
+
+--------------------------------------------------------------------------------
+  5.1  IDENTITY & ACCESS (RBAC)
+--------------------------------------------------------------------------------
+users
+  id            UUID        PK (default gen_random_uuid)
+  username      TEXT        UQ, NN
+  password_hash TEXT        NN        (Argon2id — m=19456,t=2,p=1)
+  role          TEXT        NN        free-text normalized to role names
+                                      (OWNER, ADMIN, MANAGER, CASHIER,
+                                       INVENTORY_MANAGER, ACCOUNTANT, SYSTEM)
+  full_name     TEXT
+  email         TEXT
+  phone         TEXT
+  role_id       UUID        FK(roles)     backfilled from roles.name
+  store_id      UUID        FK(stores)
+  is_active     BOOLEAN     NN default TRUE
+  created_at, updated_at
+
+roles
+  id             UUID PK
+  name           TEXT UQ NN        (seeded: OWNER ADMIN MANAGER CASHIER
+                                    INVENTORY_MANAGER ACCOUNTANT)
+  description    TEXT
+  is_system_role BOOLEAN NN default FALSE
+  created_at
+
+permissions
+  id          UUID PK
+  code        TEXT UQ NN      e.g. BILL_CREATE, BILL_CANCEL, STOCK_ADJUST,
+                              REGISTER_OPEN, BACKUP_RESTORE, BACKUP_VERIFY, ...
+  description TEXT
+  module      TEXT NN         billing / products / inventory / purchases /
+                              suppliers / customers / expenses / reports /
+                              returns / users / settings / audit / registers /
+                              ledgers / admin / sync / payments / taxes
+  created_at
+
+role_permissions (composite)
+  role_id        UUID FK(roles) ON DELETE CASCADE
+  permission_id  UUID FK(permissions) ON DELETE CASCADE
+  PK (role_id, permission_id)
+
+user_permissions  (per-user grant/deny overrides)
+  user_id       UUID FK(users) ON DELETE CASCADE
+  permission_id UUID FK(permissions) ON DELETE CASCADE
+  granted       BOOLEAN NN default TRUE   (TRUE grant / FALSE deny)
+  created_at
+  PK (user_id, permission_id)
+
+Seeded role→permission matrix (from 003 + 008 + 013 + 014):
+  OWNER  = all permissions (and RBAC bypass)
+  ADMIN  = all except USER_MANAGE/SETTINGS_MANAGE (plus bypass)
+  MANAGER = operations/reads minus user & settings management
+  CASHIER = BILL_CREATE, BILL_VIEW, DISCOUNT_APPLY, PRODUCT_VIEW,
+            PAYMENT_VIEW, SYNC_DEVICE, REGISTER_OPEN/CLOSE/VIEW,
+            CASH_MOVEMENT_MANAGE, STOCK_VIEW
+  INVENTORY_MANAGER = stock/products/purchases/returns/suppliers + sync
+  ACCOUNTANT = BILL_VIEW, REPORT_VIEW/PROFIT, EXPENSE_MANAGE, STOCK_VIEW,
+               PRODUCT_VIEW, PAYMENT_VIEW, SYNC_DEVICE, REGISTER_VIEW,
+               RECONCILIATION_MANAGE, LEDGER_ADJUST
+The RBAC middleware (middleware/rbac.rs) maps path prefixes → permission
+codes and enforces them for every request except /auth, /health, /ws.
+
+--------------------------------------------------------------------------------
+  5.2  STORES, TERMINALS, UNITS
+--------------------------------------------------------------------------------
+stores
+  id UUID PK, code TEXT UQ NN, name TEXT NN, address/city/state/pincode/phone/
+  email/gstin TEXT, is_active BOOLEAN default TRUE, created_at, updated_at
+  Seed: 'STORE-01' 'S-Mart Main Branch'.
+
+terminals
+  id UUID PK, store_id UUID FK(stores) NN, code TEXT UQ NN ('POS01'...),
+  name TEXT NN, terminal_type TEXT default 'POS' (POS/MOBILE/WEB),
+  is_active BOOLEAN default TRUE, last_seen_at TIMESTAMPTZ, created_at
+
+units  (with conversion model for weighted products)
+  id UUID PK, name TEXT UQ NN ('Kilograms','Grams',...), abbreviation TEXT UQ
+  NN ('kg','g',...), created_at
+  base_unit_id       UUID FK(units)      base unit for conversions
+  conversion_factor  DOUBLE PRECISION NN default 1.0
+
+--------------------------------------------------------------------------------
+  5.3  PRODUCT CATALOG
+--------------------------------------------------------------------------------
+products
+  id               UUID PK (default gen_random_uuid)
+  sku              TEXT UQ NN
+  barcode          TEXT UQ            (orig 002; later product_barcodes table)
+  name             TEXT NN
+  mrp              DOUBLE PRECISION NN   (was NUMERIC→float8)
+  cost_price       DOUBLE PRECISION NN
+  selling_price    DOUBLE PRECISION
+  purchase_price   DOUBLE PRECISION
+  gst_rate         DOUBLE PRECISION NN default 18.00
+  stock_quantity   DOUBLE PRECISION NN default 0     ← widened for weighted
+  is_weighted      BOOLEAN NN default FALSE          ← sold by kg?
+  quantity_precision INT NN default 2                ← decimals to round to
+  is_active        BOOLEAN NN default TRUE
+  min_stock_level  INT NN default 0
+  category_id      UUID FK(categories)
+  brand_id         UUID FK(brands)
+  unit_id          UUID FK(units)
+  supplier_id      UUID FK(suppliers)     default supplier
+  hsn_code         TEXT                   HSN for GST
+  description      TEXT
+  created_at, updated_at
+
+product_barcodes   (one product → many barcodes)
+  id UUID PK, product_id UUID FK(products) ON DELETE CASCADE NN
+  barcode TEXT UQ NN, barcode_type TEXT default 'EAN13'
+  is_primary BOOLEAN default FALSE, created_at
+  Indexes: barcode, product_id.
+
+categories
+  id UUID PK, name TEXT UQ NN, parent_id UUID FK(categories) (hierarchy),
+  description TEXT, is_active default TRUE, created_at
+
+brands
+  id UUID PK, name TEXT UQ NN, description TEXT, is_active default TRUE, created_at
+
+tickets/discounts config — see §5.14.
+
+--------------------------------------------------------------------------------
+  5.4  INVENTORY (stock, batch/lot, ledger, counts)
+--------------------------------------------------------------------------------
+inventory_batches   (batch/lot FEFO lanes)
+  id UUID PK
+  product_id       UUID FK(products) NN
+  batch_no         TEXT NN            auto 'BAT-<8hex>' on receive
+  quantity_on_hand DOUBLE PRECISION NN default 0   ← lane balance
+  mrp              DOUBLE PRECISION NN
+  cost_price       DOUBLE PRECISION NN
+  expiry_date      DATE             (nullable ⇒ never expires)
+  created_at
+  Receive-purchase fills purchase_items.batch_no/expiry_date + creates rows.
+  FEFO order: no-expiry first, then expiry ASC, then created ASC.
+
+inventory_transactions   (the movement ledger — full traceability)
+  id UUID PK
+  product_id        UUID FK(products) NN
+  transaction_type  TEXT NN    OPENING/PURCHASE/SALE/RETURN/PURCHASE_RETURN/
+                               DAMAGE/ADJUSTMENT/TRANSFER/STOCK_ADJUSTED
+  reference_type    TEXT       SALE/PURCHASE/RETURN/MANUAL/cancel-sale...
+  reference_id      UUID       (sale/purchase/return/… id)
+  quantity_change   DOUBLE PRECISION NN   positive=in, negative=out
+  quantity_before   DOUBLE PRECISION NN
+  quantity_after    DOUBLE PRECISION NN
+  batch_id          UUID FK(inventory_batches)   ← lane the move hit (014)
+  unit_cost         DOUBLE PRECISION
+  notes             TEXT
+  performed_by      UUID FK(users)
+  terminal_id       UUID FK(terminals)
+  created_at
+
+stock_adjustments / inventory_adjustments
+  (two tables exist: stock_adjustments from 004, inventory_adjustments from
+   002; operations write one plus a ledger row.)
+  id UUID PK, product_id FK(products) NN
+  adjustment_qty DOUBLE PRECISION NN (+,−)
+  reason TEXT NN          DAMAGE / COUNT_DIFFERENCE / WRITE_OFF / OTHER
+  adjusted_by TEXT NN     (username)
+  created_at (+terminal_id in stock_adjustments)
+
+stock_counts   (physical inventory audit sessions)
+  id UUID PK, store_id FK(stores), status TEXT default 'OPEN' check
+  (OPEN/COMPLETED/CANCELLED), category_filter TEXT, notes TEXT,
+  started_by/completed_by FK(users), started_at, completed_at
+
+stock_count_items
+  id UUID PK, count_id FK(stock_counts) ON DELETE CASCADE NN,
+  product_id FK(products) NN,
+  expected_quantity DOUBLE PRECISION NN, counted_quantity DOUBLE PRECISION,
+  created_at, UQ(count_id, product_id), check counted ≥ 0
+
+v_product_stock (VIEW)  — product + low-stock status
+  OUT_OF_STOCK / LOW_STOCK / IN_STOCK based on stock_quantity vs min_stock_level.
+
+--------------------------------------------------------------------------------
+  5.5  BILLING / SALES
+--------------------------------------------------------------------------------
+sales
+  id                 UUID PK
+  bill_no            TEXT UQ NN
+  counter_id         TEXT NN           (legacy counter label)
+  cashier_id         UUID FK(users) NN (SYSTEM nil-UUID for offline sales)
+  terminal_id        UUID FK(terminals)
+  register_session_id UUID FK(register_sessions)   ← shift it belongs to (014)
+  customer_id        UUID FK(customers)            ← persisted credit customer (014+)
+  customer_name      TEXT
+  customer_phone     TEXT
+  subtotal           DOUBLE PRECISION NN
+  taxable_amount     DOUBLE PRECISION NN default 0
+  tax_amount         DOUBLE PRECISION NN
+  cgst_amount        DOUBLE PRECISION NN default 0
+  sgst_amount        DOUBLE PRECISION NN default 0
+  discount_amount    DOUBLE PRECISION NN
+  grand_total        DOUBLE PRECISION NN
+  payment_method     TEXT (derived/legacy column for quick display)
+  payment_split      JSONB              multiple payment legs
+  payment_status     TEXT default 'PAID'   PAID/PARTIAL/CREDIT/REFUNDED
+  return_status      TEXT default 'NONE'   NONE/PARTIAL/FULL
+  notes              TEXT
+  created_at, updated_at
+  Indexes: created_at, bill_no, customer_id, register_session_id, terminal_id.
+
+sale_items
+  id UUID PK
+  sale_id       UUID FK(sales) ON DELETE CASCADE NN
+  product_id    UUID FK(products)
+  sku           TEXT NN
+  product_name  TEXT NN
+  quantity      DOUBLE PRECISION NN      ← weighted decimals supported
+  unit_price    DOUBLE PRECISION NN
+  discount_amount DOUBLE PRECISION NN default 0
+  gst_rate      DOUBLE PRECISION NN default 18.00
+  line_total    DOUBLE PRECISION NN
+
+Customer ledger row (customer_transactions) is written on credit sales
+(customer_id set, PENDING/PARTIAL) inside the same billing transaction.
+
+--------------------------------------------------------------------------------
+  5.6  PAYMENTS
+--------------------------------------------------------------------------------
+payments
+  id UUID PK
+  sale_id        UUID FK(sales) NN
+  payment_no     TEXT UQ NN        ('PAY-…')
+  payment_method TEXT NN            CASH / UPI / CARD / CREDIT / MIXED
+  amount         DOUBLE PRECISION NN
+  status         TEXT default 'PAID'  PAID/REFUNDED/FAILED
+  reference      TEXT               UPI ref / card txn id
+  received_by    UUID FK(users)
+  terminal_id    UUID FK(terminals)
+  created_at
+  Created in the same transaction as the sale (atomic payment+stock).
+
+--------------------------------------------------------------------------------
+  5.7  PURCHASES (ordering + goods receipt + batch assignment)
+--------------------------------------------------------------------------------
+purchases
+  id UUID PK, purchase_no TEXT UQ NN ('PO-…'), supplier_id FK(suppliers) NN,
+  store_id FK(stores) NN
+  status TEXT default 'ORDERED'      ORDERED/RECEIVED/PARTIAL/CANCELLED
+  order_date TIMESTAMPTZ default now, expected_date DATE, received_date TS
+  subtotal/tax_amount/discount_amount/grand_total DOUBLE PRECISION NN default 0
+  payment_status TEXT default 'PENDING'  PENDING/PARTIAL/PAID  ← recomputed
+                                            from SUM(supplier_payments)
+  notes TEXT, created_by FK(users), created_at, updated_at
+
+purchase_items
+  id UUID PK, purchase_id FK(purchases) ON DELETE CASCADE NN,
+  product_id FK(products) NN
+  quantity_ordered DOUBLE PRECISION NN
+  quantity_received DOUBLE PRECISION NN default 0
+  unit_cost DOUBLE PRECISION NN, tax_amount NN default 0, line_total NN
+  batch_no TEXT, expiry_date DATE      ← filled on receive with batch_id
+  created_at
+  (inventory_batches.link via migration 014 batch_id.)
+
+--------------------------------------------------------------------------------
+  5.8  RETURNS (sales returns)
+--------------------------------------------------------------------------------
+returns
+  id UUID PK, return_no TEXT UQ NN ('RET-…'), original_sale_id FK(sales) NN,
+  customer_id FK(customers), store_id FK(stores), terminal_id FK(terminals)
+  return_type TEXT default 'REFUND'   REFUND/EXCHANGE/CREDIT
+  subtotal/tax_refund/grand_total DOUBLE PRECISION NN default 0
+  refund_method TEXT   CASH/UPI/CARD/CREDIT_NOTE
+  reason TEXT, processed_by FK(users), created_at
+
+return_items
+  id UUID PK, return_id FK(returns) ON DELETE CASCADE NN,
+  product_id FK(products) NN, original_sale_item_id FK(sale_items)
+  quantity DOUBLE PRECISION NN, unit_price/line_total DOUBLE PRECISION NN,
+  reason TEXT, created_at
+  Processing restores the EXACT batch lanes consumed by the sale (restock_from_reference).
+
+--------------------------------------------------------------------------------
+  5.9  PURCHASE RETURNS (goods back to supplier)
+--------------------------------------------------------------------------------
+purchase_returns
+  id UUID PK, return_no TEXT UQ NN, purchase_id FK(purchases) NN,
+  supplier_id FK(suppliers) NN, store_id FK(stores)
+  return_type TEXT default 'DEFECTIVE'  DEFECTIVE/EXCESS/WRONG_DELIVERY/QUALITY
+  subtotal/tax_amount/grand_total DOUBLE PRECISION NN default 0
+  reason TEXT, processed_by FK(users), created_at
+
+purchase_return_items
+  id UUID PK, purchase_return_id FK(purchase_returns) ON DELETE CASCADE NN,
+  purchase_item_id FK(purchase_items), product_id FK(products) NN,
+  quantity DOUBLE PRECISION NN, unit_cost/line_total DOUBLE PRECISION NN,
+  reason TEXT, created_at
+  Posting reduces stock AND reduces the supplier's payable (supplier_transactions
+  'PURCHASE_RETURN', sign −).
+
+--------------------------------------------------------------------------------
+  5.10 PARTNERS — SUPPLIERS (+ owned money ledger)
+--------------------------------------------------------------------------------
+suppliers
+  id UUID PK, code TEXT UQ NN ('SUP-001'), name TEXT NN,
+  contact_person/phone/email/address/city/state/pincode/gstin TEXT,
+  payment_terms TEXT ('Net 30','COD')
+  outstanding_amount DOUBLE PRECISION NN default 0   ← cached running payable
+  is_active BOOLEAN default TRUE, created_at, updated_at
+
+supplier_transactions   (running ledger per supplier, 014)
+  id UUID PK, supplier_id FK(suppliers) NN
+  transaction_type TEXT NN  CHECK IN ('PURCHASE','PAYMENT','PURCHASE_RETURN',
+                                      'ADJUSTMENT','OPENING_BALANCE')
+  amount           DOUBLE PRECISION NN   (PURCHASE +, PAYMENT −, PURCHASE_RETURN −,…)
+  balance_after    DOUBLE PRECISION NN
+  reference_type TEXT, reference_id UUID, notes TEXT
+  created_by FK(users), created_at
+
+supplier_payments   (individual payment receipts, 004; also writes ledger row)
+  id UUID PK, supplier_id FK(suppliers) NN, purchase_id FK(purchases)
+  payment_no TEXT UQ NN ('SUPPAY-…')
+  amount DOUBLE PRECISION NN
+  payment_method TEXT default 'CASH'   CASH/UPI/BANK_TRANSFER/CARD
+  reference TEXT, recorded_by FK(users)
+  paid_at TIMESTAMPTZ default now, created_at
+
+Routes: POST /suppliers/{id}/payments {amount, payment_method?, purchase_id?,
+reference?, recorded_by?} → recalculates purchases.payment_status too.
+
+--------------------------------------------------------------------------------
+  5.11 PARTNERS — CUSTOMERS (+ ledger / payment / adjustment)
+--------------------------------------------------------------------------------
+customers
+  id UUID PK, code TEXT UQ, name TEXT NN, phone/email/address/city/gstin TEXT,
+  loyalty_points INT NN default 0
+  total_purchases   DOUBLE PRECISION NN default 0
+  balance           DOUBLE PRECISION NN default 0     ← cached receivable (014)
+  credit_limit      DOUBLE PRECISION                 ← optional cap
+  is_active BOOLEAN default TRUE, created_at, updated_at
+  Index: phone.
+
+customer_transactions   (running ledger, 004; balance_after backfilled 014)
+  id UUID PK, customer_id FK(customers) NN
+  transaction_type TEXT NN   SALE/RETURN/PAYMENT/ADJUSTMENT/CREDIT_NOTE
+  amount          DOUBLE PRECISION NN   (SALE +, PAYMENT −, RETURN −, ADJUST ±)
+  balance_after   DOUBLE PRECISION NN default 0    (GREATEST(0,...) enforced)
+  reference_type TEXT  SALE/RETURN/MANUAL
+  reference_id UUID, notes TEXT, created_by FK(users), created_at
+
+Routes: GET /customers/{id}/transactions ·
+        POST /customers/{id}/payments {amount, notes} (debit receivable) ·
+        POST /customers/{id}/adjustments {amount, notes} (±).
+
+--------------------------------------------------------------------------------
+  5.12 CASH REGISTERS / SHIFT RECONCILIATION
+--------------------------------------------------------------------------------
+register_sessions   (014)
+  id UUID PK, session_no TEXT UQ NN
+  store_id FK(stores), terminal_id FK(terminals), cashier_id FK(users)
+  opened_at    TIMESTAMPTZ NN default now
+  opening_cash DOUBLE PRECISION NN default 0
+  closed_at    TIMESTAMPTZ, closing_cash DOUBLE PRECISION
+  expected_cash DOUBLE PRECISION     ← computed at close
+  variance     DOUBLE PRECISION      ≡ closing − expected
+  status TEXT NN default 'OPEN'  CHECK ('OPEN','CLOSED','RECONCILED')
+  opened_by/closed_by/reconciled_by FK(users), reconciled_at TIMESTAMPTZ
+  notes TEXT, created_at
+
+expected_cash formula (registers module):
+  opening_cash + cash in-session sales − cash refunds − cash expenses
+  − cash supplier_payments ± other cash movements (CASH_IN/OUT,WITHDRAWAL ...)
+
+cash_movements   (014)
+  id UUID PK, session_id FK(register_sessions) ON DELETE CASCADE NN
+  movement_type TEXT NN CHECK ('CASH_IN','CASH_OUT','WITHDRAWAL','EXPENSE',
+                               'SUPPLIER_PAYMENT','REFUND','OTHER_IN','OTHER_OUT')
+  amount DOUBLE PRECISION NN CHECK (amount > 0)
+  reference_type TEXT, reference_id UUID, note TEXT
+  created_by FK(users), created_at
+
+sales.register_session_id links each sale to its shift (for per-shift totals).
+
+Lifecycle: OPEN → (sales + movements accrue) → CLOSE (counted vs expected,
+variance persisted) → RECONCILE (manager sign-off, audit trail).
+
+--------------------------------------------------------------------------------
+  5.13 EXPENSES
+--------------------------------------------------------------------------------
+expenses
+  id UUID PK, store_id FK(stores)
+  category TEXT NN    RENT/SALARY/UTILITIES/MAINTENANCE/OTHER
+  description TEXT NN
+  amount DOUBLE PRECISION NN
+  expense_date DATE NN default CURRENT_DATE
+  payment_method TEXT   CASH/UPI/BANK_TRANSFER
+  receipt_reference TEXT
+  recorded_by FK(users)
+  created_at
+  Indexes: date, category.
+
+--------------------------------------------------------------------------------
+  5.14 TAXES & DISCOUNTS
+--------------------------------------------------------------------------------
+taxes
+  id UUID PK, name TEXT NN ('GST 5%',...), hsn_code TEXT
+  cgst_rate/sgst_rate DOUBLE PRECISION NN, igst_rate NN default 0, cess_rate
+  NN default 0, is_active default TRUE, created_at
+  Seeded: 0%,5%,12%,18%,28%.
+
+discounts
+  id UUID PK, name TEXT NN, discount_type TEXT NN (PERCENTAGE/FLAT_AMOUNT),
+  value DOUBLE PRECISION NN, min_bill_amount, max_discount_amount,
+  applicable_to TEXT default 'ALL' (ALL/CATEGORY/PRODUCT/CUSTOMER),
+  applicable_id UUID (polymorphic), valid_from/valid_until TIMESTAMPTZ,
+  is_active default TRUE, created_by FK(users), created_at
+  (Backend billing computes discounts; the discount rule table exists for
+   governed rules.)
+
+--------------------------------------------------------------------------------
+  5.15 OFFLINE SYNC (events, idempotency, diagnostics)
+--------------------------------------------------------------------------------
+sync_events   ← device→server event queue (the sync inbox)
+  id UUID PK
+  event_type      TEXT NN        SALE_CREATED / DIRECT_RETURN / STOCK_ADJUSTED
+  device_id       TEXT NN
+  aggregate_type  TEXT NN        sale / return / stock_adjustment ...
+  aggregate_id    TEXT NN        = the CLIENT event_id (idempotency key)
+  payload         JSONB NN
+  occurred_at     TIMESTAMPTZ NN
+  received_at     TIMESTAMPTZ NN default now
+  processed_at    TIMESTAMPTZ
+  status          TEXT NN default 'pending'   pending/processed/failed
+  error_detail    TEXT            (014)  failure reason for the UI
+  retry_count     INT NN default 0  (014)  how many retry attempts
+  UQ(aggregate_id)  ← hard idempotency guarantee (004)
+  Indexes: (status, received_at), status.
+
+sync_logs   ← batch sync session history
+  id UUID PK, terminal_id FK(terminals), device_id TEXT NN,
+  sync_direction TEXT default 'UP' (UP/DOWN), events_count/events_processed/
+  events_failed INT NN default 0, started_at/completed_at, status TEXT default
+  'IN_PROGRESS' (IN_PROGRESS/COMPLETED/FAILED), error_message TEXT
+
+Processing rules (sync module):
+  * push = batch of SyncEventOutgoing writes to sync_events then processes
+    queued events via process_event(); duplicates skipped (skipped_duplicates).
+  * SALE_CREATED   → create sale inside a transaction (idempotent by id).
+  * DIRECT_RETURN  → create returns row + restock.
+  * STOCK_ADJUSTED → apply SIGNED delta to product + ledger 'STOCK_ADJUSTED'
+                     (never last-write-wins).
+  * GET /sync/status returns {pending, processed, failed} counts.
+  * GET /sync/events?limit= lists inbox for diagnostics.
+  * POST /sync/events/{id}/retry re-processes a failed event.
+  * pull returns product/register/etc deltas for the device.
+
+--------------------------------------------------------------------------------
+  5.16 AUDIT TRAIL
+--------------------------------------------------------------------------------
+audit_logs
+  id UUID PK, user_id FK(users), username TEXT (denormalized)
+  action TEXT NN      PRICE_CHANGED / STOCK_ADJUSTED / USER_CREATED /
+                      BACKUP_VERIFIED / BACKUP_RESTORED / REGISTER_RECONCILED ...
+  entity_type TEXT NN (product/user/sale/inventory/backup/register...)
+  entity_id UUID
+  old_value JSONB, new_value JSONB    state before/after
+  terminal_id FK(terminals), ip_address TEXT, device_info TEXT
+  created_at
+  Indexes: user_id, action, (entity_type,entity_id), created_at.
+
+--------------------------------------------------------------------------------
+  5.17 BACKUP VERIFICATION
+--------------------------------------------------------------------------------
+backup_verifications   (014) — every verify attempt, immutable record
+  id UUID PK
+  backup_filename   TEXT NN
+  backup_size_bytes BIGINT NN default 0
+  sha256            TEXT
+  status TEXT default 'PENDING' CHECK ('PENDING','ARCHIVE_VALIDATED',
+                                       'VERIFIED','FAILED')
+  detail JSONB      {archive_ok, toc_lines, stderr}
+  verified_by FK(users), verified_at, created_at
+
+Admin module: list / create (pg_dump) / restore (pg_restore with explicit
+filename confirmation) / verify (sha256 + pg_restore --list TOC check).
+
+--------------------------------------------------------------------------------
+  5.18 ANALYTICS VIEWS (reading/marts for Python & reports)
+--------------------------------------------------------------------------------
+v_fact_sales (003/007/011/014)
+  Grain: one row per sold line item.
+  Columns: sale_id, bill_no, sale_date, created_at, sale_item_id, product_id,
+  sku, product_name, category, brand, quantity, unit_price, line_discount,
+  line_total, gst_rate, unit_cost, line_cogs, line_profit.
+
+v_daily_product_sales
+  Per product/day aggregates: units_sold, revenue, cogs, profit.
+
+v_daily_sales
+  Per day: total_bills, total_revenue, total_discounts, total_tax, avg_bill_value.
+
+GRANT SELECT on v_fact_sales / v_daily_product_sales to smart_billing for the
+Analytics/ML service; Python forecast consumes these, never writes them.
+
+
+================================================================================
+  6. NUMERIC / MONEY TYPE HISTORY (why both types exist)
+================================================================================
+  * Migrations 002/003 declared money as NUMERIC(12,2)/(14,2).
+  * The Rust backend models every money/rate as f64. sqlx's runtime type
+    checker would reject decoding NUMERIC into f64, so migration 007 converted
+    ALL existing numeric columns to DOUBLE PRECISION (dynamic loop over
+    information_schema). Views were dropped/recreated.
+  * Migration 014 (production hardening) decided NEW money columns SHOULD be
+    exact NUMERIC (money-tracking rule) and additionally widened all QUANTITY
+    columns (products.stock_quantity, sale_items.quantity, etc.) to DOUBLE
+    PRECISION to represent weighted kg values.
+  * Consequence today:
+      - legacy money columns = DOUBLE PRECISION (decoded directly as f64);
+      - new money columns (register_sessions, cash_movements,
+        supplier_transactions, customers.balance/credit_limit, etc.) = NUMERIC;
+      - queries/tests that touch the NUMERIC ones decode via
+        bigdecimal + common::to_f64, and server SQL casts them (::float8,
+        SUM(...)::float8, RETURNING balance::float8) to keep the JSON API as
+        plain numbers.
+  This split is deliberate and documented; do not "unify" it blindly.
+
+================================================================================
+  7. API ENDPOINTS (by Rust module)
+================================================================================
+  /health                          GET   {"status":"ok"}
+  /auth                             POST login   POST refresh   POST logout
+  /users                            CRUD (admin; USER_MANAGE)
+  /products                         GET list, POST create
+  /products/{id}                    GET, PUT, DELETE (deactivate)
+  /products/barcode/{barcode}       GET lookup
+  /products/{id}/history            GET stock ledger + sales timeline
+  /inventory                        GET stock snapshot (low/high filters)
+  /inventory/{product_id}           GET single stock
+  /inventory/adjust                 POST stock adjustment (ledger row + event)
+  /inventory/counts / …/{id}/…      physical stock-count sessions & items
+  /sales                            GET list, POST create (atomic billing)
+  /sales/{id}                       GET detail
+  /sales/{id}/cancel                POST cancel (restores lanes)
+  /payments                         GET, POST
+  /payments/{id}                    GET
+  /purchases                        GET, POST
+  /purchases/{id}                   GET, PUT
+  /purchases/{id}/receive           POST goods receipt + batch assignment
+  /purchase-returns                 GET, POST (stock − , supplier ledger −)
+  /purchase-returns/{id}            GET
+  /suppliers                        CRUD
+  /suppliers/{id}/payments          GET history, POST record payment
+  /customers                        CRUD
+  /customers/{id}/transactions      GET ledger
+  /customers/{id}/payments          POST collect payment
+  /customers/{id}/adjustments       POST ± adjustment
+  /returns                          GET, POST
+  /returns/{id}                     GET
+  /expenses                         GET, POST, PUT, DELETE
+  /categories  /brands  /units  /taxes    master data CRUD
+  /barcodes                        barcode management + print payload
+  /reports/sales                    sales report (date/cashier/terminal range)
+  /reports/inventory                stock health report (IN_STOCK/LOW/OUT)
+  /reports/expiry                   expiring batch list
+  /reports/profit                   profit & loss rows (?limit)
+  /reports/ledger                   full inventory movement ledger (?from,?to,?limit)
+  /reports/batches                  batch lane balances + expiry status
+  /sync/push    /sync/pull          offline sync (batch)
+  /sync/status                      {pending, processed, failed}
+  /sync/events  /sync/events/{id}/retry   diagnostics + retry failed events
+  /registers                        POST open, GET list
+  /registers/{id}                   GET detail (session + breakdown + movements)
+  /registers/{id}/close             POST close (counted cash → variance)
+  /registers/{id}/reconcile         POST manager sign-off
+  /registers/{id}/movements         POST cash movement
+  /ws                               WebSocket live events
+  /audit/logs                       GET audit trail (AUDIT_VIEW)
+  /analytics/velocity /reorder …    business velocity + reorder suggestions
+  /admin/backups                    GET list, POST create
+  /admin/backups/{file}/restore     POST restore (confirm_filename required)
+  /admin/backups/{file}/verify      POST sha256 + pg_restore --list
+  /ai/chat                          assistant chat (rule-based intent)
+
+Response envelope: { "success": bool, "data": …, "count": ?int, "message": ?str }
+Errors:          { "error": { "message", "type": unauthorized|forbidden|
+                              not_found|validation|conflict|internal_error } }
+Auth: Bearer JWT (access), refresh rotates on 401. RBAC per route prefix.
+
+================================================================================
+  8. THE CLIENTS
+================================================================================
+--------------------------------------------------------------------------------
+  8.1 Windows POS  (apps/pos_wpf — SMart.POS, C# WPF)
+  Counter billing, barcode scanning, cart, payment split, receipt printing,
+  label printing, cash drawer. Keeps a local SQLite cache (products, barcodes,
+  pending sales/payments, sync queue, config). Detects network loss → offline
+  mode → re-sync on reconnect. Layered: Presentation / Application / Domain /
+  Infrastructure / Hardware / LocalDatabase / Synchronization / Networking.
+
+--------------------------------------------------------------------------------
+  8.2 React Admin  (apps/admin_react — Vite + TypeScript)
+  LoginPage + protected layout. @app Router: Dashboard, POS-lite, Sales,
+  Products (+ weighted flags & barcode designer & price history), Inventory,
+  Purchases, Purchase Returns, Sales Returns, Expenses, Partners (Suppliers
+  ledger/payments + Customers balance/collect/adjust), Registers (open/close/
+  reconcile + breakdown modal), Movement Ledger, Batch Tracker, Sync
+  Diagnostics (status cards + retry failed), Users, Audit, Insights, P&L,
+  Backups (create/restore/verify @ admin), AI Assistant, master data pages,
+  Settings.
+  Conventions: api/client.ts wraps fetch (auto refresh, JSON parse w/ empty-body
+  handling), hooks/useApi.ts, api/types.ts mirrors the API models, components/
+  ui.tsx (PageHeader/Badge/Modal/format helpers), components/TopNav.tsx groups.
+
+--------------------------------------------------------------------------------
+  8.3 Flutter Mobile  (apps/smart_mobile)
+  Barcode scan (mobile_scanner), product search/detail (is_weighted +
+  quantity_precision surfaced), warehouse module: stock audit (count vs
+  expected → signed STOCK_ADJUSTED delta with COUNT_DIFFERENCE), stock
+  adjustment, batch expiry tracker (GET /reports/batches LCDN fallback + local
+  lanes), Sync Diagnostics view, offline queue persisted in a local SQLite
+  store (warehouse_store + sync worker) that pushes SyncIngestResult events and
+  treats skipped_duplicates as success. Warehouse models live in
+  lib/warehouse/models/ (inventory_item, batch_lane, sync_diagnostics…).
+
+================================================================================
+  9. REAL-TIME EVENTS (WebSocket)
+================================================================================
+publish([event]): PRODUCT_UPDATED, STOCK_UPDATED, SALE_CREATED,
+PURCHASE_CREATED/ P_RECEIVED, RETURN_CREATED, PAYMENT_RECEIVED,
+USER_STATUS_CHANGED, REGISTER_UPDATED, ...
+Broadcast channel capacity realtime::EVENT_CHANNEL_CAPACITY; a sale can emit
+SALE_CREATED + STOCK_UPDATED + PAYMENT_RECEIVED; clients update without refresh.
+
+================================================================================
+ 10. OFFLINE FLOW & SYNC ENGINE (summary)
+================================================================================
+1. POS/Flutter writes locally (SQLite cache + queue) when offline.
+2. On reconnect → POST /sync/push with [{ event_id, event_type, aggregate_id,
+   payload, occurred_at }].
+3. Server: upsert into sync_events (unique aggregate_id), then process each
+   queued event in one producer loop; duplicate event_ids skip ⇒ no duplicate
+   sales (idempotency).
+4. aknowledge: { accepted, processed, skipped_duplicates, status }; client marks
+   queue rows synced; retries happen on failure.
+5. GET /sync/pull returns server-side deltas (products/registers/settings).
+6. STOCK_ADJUSTED carries the signed delta, applied idempotently.
+
+================================================================================
+ 11. TESTING
+================================================================================
+  services/rust_api/tests/  (Rust integration tests, run against DB
+  smart_billing_test bootstrapped by scripts/init_test_db.ps1):
+    * inventory_fefo.rs   – FEFO consumes earliest-expiry lanes first;
+                            cancel_sale restores the exact lanes.
+    * register_flow.rs    – full shift open → sales → close → reconcile.
+    * sync_ledger.rs      – supplier ledger + payment_status recompute;
+                            credit sale posts customer ledger;
+                            sync pushes are idempotent + deltas apply.
+  Run:  scripts/init_test_db.ps1  then  cargo test  (in services/rust_api)
+  Also: scripts/health_check.ps1, backup_db.ps1, restore_drill.ps1,
+  load_test.py for the environment checks.
+
+================================================================================
+ 12. CONFIGURATION & RUNNING (backend)
+================================================================================
+Env vars (config/mod.rs): DATABASE_URL (default postgres://smart_billing:
+smart_billing@127.0.0.1:5432/smart_billing), JWT_SECRET (dev default), 
+JWT_EXPIRY_HOURS (8), SERVER_HOST (0.0.0.0), PORT (8000), REDIS_URL,
+STORE_NAME, CORS_ORIGINS, SMART_BACKUP_DIR (default "backups"), PG_BIN_PATH
+(default C:\Program Files\PostgreSQL\18\bin).
+
+Run: cargo run --release (services/rust_api). Migrations are applied manually
+in order 001→014 against the dev DB (no auto-migrator).
+
+================================================================================
+ 13. MIGRATION MAP (001 – 014)
+================================================================================
+  001  initial: users, products, sales, sync_events
+  002  extended: product barcode/gst_rate/stock_quantity; sale GST split +
+       payment_split; sale_items; inventory_batches; inventory_adjustments
+  003  FULL SCHEMA: stores, terminals, roles, permissions, role_permissions,
+       user columns; categories, brands, units; product_barcodes; suppliers;
+       customers; taxes, discounts; sales extras (customer_id, statuses);
+       inventory_transactions; purchases + items (batch fields); returns +
+       items; expenses; audit_logs; sync_logs; v_product_stock, v_daily_sales;
+       seeded roles/permissions/units/GST.
+  004  payments, stock_adjustments, customer_transactions, supplier_payments;
+       UNIQUE(sync_events.aggregate_id).
+  005  seed store STORE-01 + admin/admin123 (Argon2id).
+  006  id defaults (gen_random_uuid) on tables without them; backfill
+       selling_price; SYSTEM user at nil UUID for offline sales FK.
+  007  convert ALL numeric money columns → DOUBLE PRECISION; recreate views.
+  008  user_permissions overrides; normalize role strings; backfill role_id;
+       add PRODUCT_VIEW/PURCHASE_VIEW/PAYMENT_VIEW/SYNC_DEVICE + role grants.
+  009  expenses.amount → DOUBLE PRECISION + indexes.
+  010  stock_counts + stock_count_items (physical audit).
+  011  v_fact_sales + v_daily_product_sales analytics mart; grants.
+  012  BACKUP_RESTORE permission (OWNER/ADMIN only).
+  013  purchase_returns + items; more perms (PURCHASE_RETURN_*, SALES_RETURN_VIEW,
+       TAX_CONFIGURE, CATEGORY/BRAND/UNIT_MANAGE).
+  014  hardening: widen quantity columns to DOUBLE PRECISION; units conversion
+       model; products.is_weighted/quantity_precision; inventory_transactions.
+       batch_id; register_sessions + cash_movements; sales.register_session_id;
+       supplier_transactions; customers.balance + credit_limit; sync_events
+       error_detail/retry_count; backup_verifications; balance_after backfill;
+       new perms (REGISTER_*, CASH_MOVEMENT_MANAGE, RECONCILIATION_MANAGE,
+       LEDGER_ADJUST, BACKUP_VERIFY); recreate all views.
+
+================================================================================
+  END OF DOCUMENT — smart_billing full project & data-model reference
+================================================================================

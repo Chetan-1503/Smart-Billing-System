@@ -3,7 +3,7 @@ pub mod engine;
 use std::sync::Arc;
 
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     routing::{get, post},
     Json, Router,
 };
@@ -21,6 +21,8 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/sync/push", post(push_sync_events))
         .route("/sync/pull", get(pull_sync_events))
         .route("/sync/status", get(sync_status))
+        .route("/sync/events", get(list_sync_events))
+        .route("/sync/events/{id}/retry", post(retry_sync_event))
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -60,6 +62,9 @@ pub struct SyncLogEntry {
     pub aggregate_id: String,
     pub occurred_at: chrono::DateTime<Utc>,
     pub status: String,
+    pub error_detail: Option<String>,
+    pub retry_count: i32,
+    pub processed_at: Option<chrono::DateTime<Utc>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,7 +99,7 @@ pub async fn pull_sync_events(
 
     let events = sqlx::query_as::<_, SyncLogEntry>(
         r#"
-        SELECT id, event_type, device_id, aggregate_type, aggregate_id, occurred_at, status
+        SELECT id, event_type, device_id, aggregate_type, aggregate_id, occurred_at, status, error_detail, retry_count, processed_at
         FROM sync_events
         WHERE ($1::text IS NULL OR device_id = $1)
         ORDER BY occurred_at ASC
@@ -107,6 +112,80 @@ pub async fn pull_sync_events(
     .await?;
 
     Ok(ApiResponse::list(events))
+}
+
+pub async fn list_sync_events(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<PullQuery>,
+) -> Result<Json<ApiResponse<Vec<SyncLogEntry>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let limit = params.limit.unwrap_or(200).min(2000);
+
+    let events = sqlx::query_as::<_, SyncLogEntry>(
+        r#"
+        SELECT id, event_type, device_id, aggregate_type, aggregate_id, occurred_at, status, error_detail, retry_count, processed_at
+        FROM sync_events
+        WHERE ($1::text IS NULL OR device_id = $1)
+        ORDER BY occurred_at DESC
+        LIMIT $2
+        "#,
+    )
+    .bind(&params.device_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(events))
+}
+
+/// Manually re-run a previously failed sync event from its stored payload.
+pub async fn retry_sync_event(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let row: Option<(String, String, serde_json::Value)> = sqlx::query_as(
+        "SELECT event_type, status, payload FROM sync_events WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some((event_type, status, payload)) = row else {
+        return Err(AppError::NotFound("Sync event not found".to_string()));
+    };
+
+    if status == "processed" {
+        return Ok(ApiResponse::ok_with_message(
+            serde_json::json!({ "event_id": id, "already_processed": true }),
+            "Event was already processed",
+        ));
+    }
+
+    let device_id = payload
+        .get("device_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ADMIN")
+        .to_string();
+
+    match engine::process_event(&state, id, &event_type, &device_id, &payload).await {
+        Ok(()) => Ok(ApiResponse::ok_with_message(
+            serde_json::json!({ "event_id": id, "status": "processed" }),
+            "Event processed successfully",
+        )),
+        Err(err) => {
+            sqlx::query(
+                "UPDATE sync_events SET status = 'failed', error_detail = $2, retry_count = retry_count + 1 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(&err)
+            .execute(pool)
+            .await?;
+            Err(AppError::Conflict(format!("Retry failed: {}", err)))
+        }
+    }
 }
 
 pub async fn sync_status(

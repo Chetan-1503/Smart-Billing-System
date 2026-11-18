@@ -65,11 +65,17 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
 
   useEffect(() => {
     if (open) {
-      setQuery('');
-      setCursor(0);
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [open]);
+
+  const close = useCallback(() => {
+    setQuery('');
+    setCursor(0);
+    onClose();
+  }, [onClose]);
+
+  const go = useCallback((to: string) => { close(); navigate(to); }, [close, navigate]);
 
   useEffect(() => {
     if (!open || products.length > 0) return;
@@ -77,8 +83,6 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
       .then((r) => { if (r.success) setProducts(r.data ?? []); })
       .catch(() => { /* palette still works without catalog */ });
   }, [open, products.length]);
-
-  const go = useCallback((to: string) => { onClose(); navigate(to); }, [navigate, onClose]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const all: PaletteItem[] = [];
@@ -99,14 +103,14 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
         hint: 'Theme',
         group: 'ACTIONS & SHORTCUTS',
         icon: mode === 'dark' ? Sun : Moon,
-        action: () => { toggleMode(); onClose(); },
+        action: () => { toggleMode(); close(); },
       },
       {
         id: 'act-logout',
         label: 'Log out',
         group: 'ACTIONS & SHORTCUTS',
         icon: LogOut,
-        action: () => { onClose(); logout(); },
+        action: () => { close(); logout(); },
       },
     );
 
@@ -139,7 +143,7 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
           i.label.toLowerCase().includes(ql) ||
           i.group.toLowerCase().includes(ql))
       : all.filter((i) => i.group !== 'INVENTORY ITEMS');
-  }, [query, products, user?.role, mode, go, toggleMode, onClose, logout]);
+  }, [query, products, user?.role, mode, go, toggleMode, close, logout]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, PaletteItem[]>();
@@ -150,12 +154,10 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
 
   const flat = useMemo(() => [...items], [items]);
 
-  useEffect(() => { setCursor(0); }, [query]);
-
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(c + 1, flat.length - 1)); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(c - 1, 0)); }
       else if (e.key === 'Enter') {
@@ -165,7 +167,7 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, flat, cursor, onClose]);
+  }, [open, flat, cursor, close]);
 
   useEffect(() => {
     listRef.current?.querySelector('[data-selected="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -173,11 +175,9 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
 
   if (!open) return null;
 
-  let runningIndex = -1;
-
   return (
     <div
-      onClick={onClose}
+      onClick={close}
       style={{
         position: 'fixed', inset: 0, zIndex: 100,
         background: 'rgba(15, 23, 42, 0.5)',
@@ -203,7 +203,7 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setCursor(0); }}
             placeholder="Search pages, actions, inventory items…"
             style={{
               flex: 1, border: 'none', outline: 'none', background: 'transparent',
@@ -239,9 +239,8 @@ export const CommandPalette: React.FC<{ open: boolean; onClose: () => void }> = 
                   {group}
                 </div>
                 {rows.map((item) => {
-                  runningIndex += 1;
-                  const selected = runningIndex === cursor;
-                  const idx = runningIndex;
+                  const idx = flat.indexOf(item);
+                  const selected = idx === cursor;
                   return (
                     <button
                       key={item.id}

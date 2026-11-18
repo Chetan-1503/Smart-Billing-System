@@ -13,13 +13,4 @@ public sealed class SyncQueueItem
     public DateTimeOffset? SyncedAt { get; set; }
     public string? LastError { get; set; }
     public int RetryCount { get; set; }
-
-    public Dictionary<string, object> ToEnvelopeItem() => new()
-    {
-        ["event_id"] = EventId,
-        ["device_id"] = DeviceId,
-        ["event_type"] = EventType,
-        ["payload"] = PayloadJson,
-        ["occurred_at"] = OccurredAt.ToUniversalTime().ToString("O"),
-    };
 }

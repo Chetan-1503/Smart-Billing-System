@@ -31,23 +31,4 @@ public sealed class ProductCatalogService
 
     public async Task<IReadOnlyList<Product>> GetAllAsync(CancellationToken ct = default) =>
         await _products.GetAllAsync(ct);
-
-    public async Task SyncFromServerAsync(IEnumerable<Product> serverProducts, CancellationToken ct = default)
-    {
-        var products = serverProducts.Select(p => new Product
-        {
-            Id = p.Id,
-            Sku = p.Sku,
-            Barcode = p.Barcode ?? p.Sku,
-            Name = p.Name,
-            Mrp = p.Mrp,
-            CostPrice = p.CostPrice,
-            SellingPrice = p.SellingPrice,
-            GstRate = p.GstRate,
-            StockQuantity = p.StockQuantity,
-            IsActive = p.IsActive,
-        });
-
-        await _products.UpsertManyAsync(products, ct);
-    }
 }

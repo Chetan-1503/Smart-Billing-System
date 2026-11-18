@@ -44,6 +44,13 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
 
         ("GET" | "HEAD", p) if p.starts_with("/payments") => Some("PAYMENT_VIEW"),
 
+        ("GET" | "HEAD", p) if p.starts_with("/registers") => Some("REGISTER_VIEW"),
+        ("POST", p) if p.starts_with("/registers") && p.ends_with("/reconcile") => Some("RECONCILIATION_MANAGE"),
+        ("POST", p) if p.starts_with("/registers") && p.ends_with("/close") => Some("REGISTER_CLOSE"),
+        ("POST", p) if p.starts_with("/registers") && p.ends_with("/cash-movements") => Some("CASH_MOVEMENT_MANAGE"),
+        ("POST", p) if p.starts_with("/registers") => Some("REGISTER_OPEN"),
+        ("GET" | "HEAD", p) if p.starts_with("/registers") => Some("REGISTER_VIEW"),
+
         ("GET" | "HEAD", p) if p.starts_with("/purchases") => Some("PURCHASE_VIEW"),
         (_, p) if p.starts_with("/purchases") => Some("PURCHASE_RECEIVE"),
 

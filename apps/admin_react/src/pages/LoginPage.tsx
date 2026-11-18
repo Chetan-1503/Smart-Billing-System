@@ -50,7 +50,7 @@ export const LoginPage: React.FC = () => {
       alignItems: 'center',
       justifyContent: 'center',
       background: 'var(--bg-base)',
-      backgroundImage: 'radial-gradient(circle at top right, var(--accent-glow), transparent 40%), radial-gradient(circle at bottom left, var(--accent-glow), transparent 40%)'
+      padding: 20,
     }}>
       <button
         className="icon-btn"
@@ -63,20 +63,13 @@ export const LoginPage: React.FC = () => {
       <div className="glass-panel animate-slide-up" style={{
         width: '100%',
         maxWidth: '400px',
-        padding: 'var(--space-8) var(--space-6)'
+        padding: '32px 30px',
+        boxShadow: 'var(--shadow-md)'
       }}>
         <div style={{ textAlign: 'center', marginBottom: 'var(--space-6)' }}>
-          <h1 style={{ 
-            fontSize: '2rem', 
-            fontWeight: 700,
-            background: 'var(--accent-gradient)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            marginBottom: 'var(--space-2)'
-          }}>
-            S-Mart ERP
-          </h1>
-          <p style={{ color: 'var(--text-secondary)' }}>Sign in to your account</p>
+          <div style={{ width: 42, height: 42, display: 'grid', placeItems: 'center', margin: '0 auto 14px', borderRadius: 6, background: 'var(--accent-primary)', color: 'var(--text-inverse)', fontWeight: 800, fontSize: '1.2rem' }}>S</div>
+          <h1 style={{ fontSize: '1.35rem', fontWeight: 700, marginBottom: 4 }}>S-Mart Retail ERP</h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.84rem' }}>Sign in to manage store operations</p>
         </div>
 
         {error && (

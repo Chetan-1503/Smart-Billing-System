@@ -109,12 +109,6 @@ public sealed class LoginResult
     [JsonPropertyName("refresh_token")]
     public string RefreshToken { get; set; } = string.Empty;
 
-    [JsonPropertyName("token_type")]
-    public string TokenType { get; set; } = string.Empty;
-
-    [JsonPropertyName("expires_at")]
-    public string ExpiresAt { get; set; } = string.Empty;
-
     [JsonPropertyName("role")]
     public string Role { get; set; } = string.Empty;
 

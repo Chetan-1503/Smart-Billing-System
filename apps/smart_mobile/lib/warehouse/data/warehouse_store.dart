@@ -17,7 +17,7 @@ class WarehouseStore {
 
     final database = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE inventory_items (
@@ -26,7 +26,10 @@ class WarehouseStore {
             batch_no TEXT NOT NULL,
             expiry_label TEXT NOT NULL,
             on_hand INTEGER NOT NULL,
-            reorder_point INTEGER NOT NULL
+            reorder_point INTEGER NOT NULL,
+            product_id TEXT,
+            is_weighted INTEGER NOT NULL DEFAULT 0,
+            quantity_precision INTEGER NOT NULL DEFAULT 0
           )
         ''');
 
@@ -74,6 +77,17 @@ class WarehouseStore {
             )
           ''');
         }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE inventory_items ADD COLUMN product_id TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE inventory_items ADD COLUMN is_weighted INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE inventory_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0',
+          );
+        }
       },
     );
 
@@ -81,15 +95,37 @@ class WarehouseStore {
   }
 
   Future<void> seedIfEmpty() async {
-    final count = Sqflite.firstIntValue(await _database.rawQuery('SELECT COUNT(*) FROM inventory_items')) ?? 0;
+    final count =
+        Sqflite.firstIntValue(
+          await _database.rawQuery('SELECT COUNT(*) FROM inventory_items'),
+        ) ??
+        0;
     if (count > 0) {
       return;
     }
 
     final batch = _database.batch();
-    batch.insert('inventory_items', _seedInventory('MILK-001', 'Milk 1L', 'BATCH001', '20 Aug 2026', 12, 15));
-    batch.insert('inventory_items', _seedInventory('RICE-001', 'Rice 5kg', 'BATCH110', '12 Dec 2026', 34, 10));
-    batch.insert('inventory_items', _seedInventory('SOAP-001', 'Bath Soap', 'BATCH501', '04 Oct 2027', 8, 12));
+    batch.insert(
+      'inventory_items',
+      _seedInventory('MILK-001', 'Milk 1L', 'BATCH001', '20 Aug 2026', 12, 15),
+    );
+    batch.insert(
+      'inventory_items',
+      _seedInventory(
+        'RICE-001',
+        'Rice 5kg',
+        'BATCH110',
+        '12 Dec 2026',
+        34,
+        10,
+        isWeighted: true,
+        quantityPrecision: 2,
+      ),
+    );
+    batch.insert(
+      'inventory_items',
+      _seedInventory('SOAP-001', 'Bath Soap', 'BATCH501', '04 Oct 2027', 8, 12),
+    );
     await batch.commit(noResult: true);
 
     await appendTask(
@@ -110,13 +146,19 @@ class WarehouseStore {
             expiryLabel: row['expiry_label'] as String,
             onHand: row['on_hand'] as int,
             reorderPoint: row['reorder_point'] as int,
+            productId: row['product_id'] as String?,
+            isWeighted: (row['is_weighted'] as int? ?? 0) != 0,
+            quantityPrecision: row['quantity_precision'] as int? ?? 0,
           ),
         )
         .toList(growable: false);
   }
 
   Future<List<Map<String, String>>> loadTaskHistory() async {
-    final rows = await _database.query('task_history', orderBy: 'created_at DESC');
+    final rows = await _database.query(
+      'task_history',
+      orderBy: 'created_at DESC',
+    );
     return rows
         .map(
           (row) => <String, String>{
@@ -228,6 +270,9 @@ class WarehouseStore {
       'expiry_label': item.expiryLabel,
       'on_hand': item.onHand,
       'reorder_point': item.reorderPoint,
+      'product_id': item.productId,
+      'is_weighted': item.isWeighted ? 1 : 0,
+      'quantity_precision': item.quantityPrecision,
     };
   }
 
@@ -237,8 +282,10 @@ class WarehouseStore {
     String batchNo,
     String expiryLabel,
     int onHand,
-    int reorderPoint,
-  ) {
+    int reorderPoint, {
+    bool isWeighted = false,
+    int quantityPrecision = 0,
+  }) {
     return {
       'sku': sku,
       'name': name,
@@ -246,6 +293,9 @@ class WarehouseStore {
       'expiry_label': expiryLabel,
       'on_hand': onHand,
       'reorder_point': reorderPoint,
+      'product_id': null,
+      'is_weighted': isWeighted ? 1 : 0,
+      'quantity_precision': quantityPrecision,
     };
   }
 }

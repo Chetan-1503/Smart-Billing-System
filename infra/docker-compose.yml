@@ -1,6 +1,7 @@
 services:
   postgres:
-    image: postgres:16
+    # Postgres 18 — matches the local development default (no Docker needed).
+    image: postgres:18
     environment:
       POSTGRES_DB: smart_billing
       POSTGRES_USER: smart_billing
@@ -10,6 +11,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  # Optional — not used by the API today. Kept for future caching/queues.
   redis:
     image: redis:7
     ports:

@@ -45,7 +45,7 @@ pub struct ReturnItem {
     pub id: Uuid,
     pub return_id: Uuid,
     pub product_id: Uuid,
-    pub quantity: i32,
+    pub quantity: f64,
     pub unit_price: f64,
     pub line_total: f64,
     pub reason: Option<String>,
@@ -63,7 +63,7 @@ pub struct CreateReturnRequest {
 #[derive(Debug, Deserialize)]
 pub struct CreateReturnItem {
     pub product_id: Uuid,
-    pub quantity: i32,
+    pub quantity: f64,
     pub unit_price: f64,
     pub reason: Option<String>,
 }
@@ -125,12 +125,12 @@ pub async fn create_return(
         .await?;
 
     let mut grand_total: f64 = 0.0;
-    let mut line_items: Vec<(Uuid, Uuid, i32, f64, f64, Option<String>)> =
+    let mut line_items: Vec<(Uuid, Uuid, f64, f64, f64, Option<String>)> =
         Vec::with_capacity(req.items.len());
 
     // First pass — compute totals so the parent row can be inserted before children
     for item in &req.items {
-        let line_total = item.quantity as f64 * item.unit_price;
+        let line_total = item.quantity * item.unit_price;
         grand_total += line_total;
         line_items.push((
             Uuid::new_v4(),
@@ -160,7 +160,7 @@ pub async fn create_return(
     .await?;
 
     let mut items: Vec<ReturnItem> = Vec::with_capacity(req.items.len());
-    let mut stock_updates: Vec<(Uuid, i32)> = Vec::with_capacity(req.items.len());
+    let mut stock_updates: Vec<(Uuid, f64)> = Vec::with_capacity(req.items.len());
 
     for (item_id, product_id, quantity, unit_price, line_total, reason) in &line_items {
         sqlx::query(
@@ -179,33 +179,21 @@ pub async fn create_return(
         .execute(&mut *tx)
         .await?;
 
-        // Restock returned goods
-        let new_stock: Option<i32> = sqlx::query_scalar(
-            "UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2 RETURNING stock_quantity",
+        // Restock the exact batch lanes the original sale consumed (FEFO).
+        let new_stock = crate::inventory::fefo::restock_from_reference(
+            &mut tx,
+            *product_id,
+            *quantity,
+            "SALE",
+            req.original_sale_id,
+            None,
         )
-        .bind(quantity)
-        .bind(product_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+        .await
+        .map_err(AppError::Internal)?;
 
         if let Some(new_stock) = new_stock {
             stock_updates.push((*product_id, new_stock));
         }
-
-        // Inventory ledger entry
-        sqlx::query(
-            r#"
-            INSERT INTO inventory_transactions
-                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
-            SELECT id, 'RETURN', 'RETURN', $1, $2, stock_quantity - $2, stock_quantity
-            FROM products WHERE id = $3
-            "#,
-        )
-        .bind(return_id)
-        .bind(quantity)
-        .bind(product_id)
-        .execute(&mut *tx)
-        .await?;
 
         items.push(ReturnItem {
             id: *item_id,
@@ -224,20 +212,32 @@ pub async fn create_return(
         .execute(&mut *tx)
         .await?;
 
-    // Post the refund to the customer's ledger when the original sale had one
+    // Post the refund to the customer's ledger when the original sale had one,
+// keeping the running balance and the cached balance in sync.
     if let Some(cid) = customer_id {
-        sqlx::query(
-            r#"
-            INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes)
-            VALUES ($1, 'RETURN', $2, 0, 'RETURN', $3, $4)
-            "#,
+        let new_balance: Option<f64> = sqlx::query_scalar(
+            "UPDATE customers SET balance = GREATEST(0, balance - $1), updated_at = now() WHERE id = $2 RETURNING balance::float8",
         )
+        .bind(grand_total)
         .bind(cid)
-        .bind(-grand_total)
-        .bind(return_id)
-        .bind(&req.reason)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
+
+        if let Some(new_balance) = new_balance {
+            sqlx::query(
+                r#"
+                INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes)
+                VALUES ($1, 'RETURN', $2, $3, 'RETURN', $4, $5)
+                "#,
+            )
+            .bind(cid)
+            .bind(-grand_total)
+            .bind(new_balance)
+            .bind(return_id)
+            .bind(&req.reason)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
     tx.commit().await?;

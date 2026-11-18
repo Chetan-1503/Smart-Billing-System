@@ -1,6 +1,7 @@
 //! Database backup/restore administration via pg_dump / pg_restore.
 //! Restricted to the BACKUP_RESTORE permission (OWNER/ADMIN by default).
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -21,6 +22,7 @@ pub fn router() -> Router<Arc<AppState>> {
     Router::new()
         .route("/admin/backups", get(list_backups).post(create_backup))
         .route("/admin/backups/{filename}/restore", post(restore_backup))
+        .route("/admin/backups/{filename}/verify", post(verify_backup))
 }
 
 fn backups_dir() -> PathBuf {
@@ -120,7 +122,7 @@ pub async fn create_backup(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
 ) -> Result<Json<ApiResponse<BackupResult>>, AppError> {
-    require_pool(&state.pool)?;
+    let pool = require_pool(&state.pool)?;
     let target = parse_target(&state.config.database_url)?;
 
     let dir = backups_dir();
@@ -152,7 +154,16 @@ pub async fn create_backup(
 
     let size_bytes = std::fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
 
-    write_audit(&state, &auth, "BACKUP_CREATED", &filename, size_bytes).await;
+    crate::common::audit::write_audit(
+        pool,
+        Uuid::parse_str(&auth.claims.sub).ok(),
+        "BACKUP_CREATED",
+        "backup",
+        None,
+        None,
+        serde_json::json!({ "filename": &filename, "size_bytes": size_bytes }),
+    )
+    .await;
 
     Ok(ApiResponse::ok_with_message(
         BackupResult { filename, size_bytes },
@@ -172,7 +183,7 @@ pub async fn restore_backup(
     Path(filename): Path<String>,
     Json(req): Json<RestoreRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    require_pool(&state.pool)?;
+    let pool = require_pool(&state.pool)?;
 
     // Hard safety checks before anything destructive happens.
     if req.confirm_filename != filename {
@@ -213,34 +224,122 @@ pub async fn restore_backup(
         return Err(AppError::Internal(format!("pg_restore failed: {}", stderr.trim())));
     }
 
-    write_audit(&state, &auth, "BACKUP_RESTORED", &filename, 0).await;
+    crate::common::audit::write_audit(
+        pool,
+        Uuid::parse_str(&auth.claims.sub).ok(),
+        "BACKUP_RESTORED",
+        "backup",
+        None,
+        None,
+        serde_json::json!({ "filename": &filename, "size_bytes": 0 }),
+    )
+    .await;
 
     Ok(crate::common::response::ok_message(
         "Database restored from backup",
     ))
 }
 
-async fn write_audit(state: &AppState, auth: &AuthUser, action: &str, detail: &str, size: u64) {
-    if let Some(pool) = &state.pool {
-        let user_id = Uuid::parse_str(&auth.claims.sub).ok();
-        let username: Option<String> = match (&pool, user_id) {
-            (_, Some(uid)) => sqlx::query_scalar("SELECT username FROM users WHERE id = $1")
-                .bind(uid)
-                .fetch_optional(pool)
-                .await
-                .ok()
-                .flatten(),
-            _ => None,
-        };
-        let _ = sqlx::query(
-            "INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, new_value) \
-             VALUES ($1, $2, $3, 'backup', NULL, $4)",
-        )
-        .bind(user_id)
-        .bind(username)
-        .bind(action)
-        .bind(serde_json::json!({ "filename": detail, "size_bytes": size }))
-        .execute(pool)
-        .await;
+/// Validate a backup archive: SHA-256 integrity plus a structural read of the
+/// pg_dump Table of Contents (via `pg_restore --list`). Recorded in
+/// `backup_verifications` and audited.
+pub async fn verify_backup(
+    State(state): State<Arc<AppState>>,
+    auth: AuthUser,
+    Path(filename): Path<String>,
+) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    if !filename.ends_with(".dump") || filename.contains("..") || filename.contains('/') || filename.contains('\\') {
+        return Err(crate::common::errors::AppError::BadRequest(
+            "Invalid backup filename".into(),
+        ));
     }
+
+    let path = backups_dir().join(&filename);
+    if !path.exists() {
+        return Err(crate::common::errors::AppError::NotFound("Backup not found".to_string()));
+    }
+
+    let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let sha256 = tokio::task::spawn_blocking({
+        let path = path.clone();
+        move || sha256_hex(&path)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Backup hashing task failed: {e}")))?
+    .map_err(|e| AppError::Internal(format!("Backup hash failed: {e}")))?;
+
+    let toc = tokio::process::Command::new(pg_bin("pg_restore.exe"))
+        .arg("--list")
+        .arg(&path)
+        .output()
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to launch pg_restore: {e}")))?;
+
+    let archive_ok = toc.status.success();
+    let toc_note = String::from_utf8_lossy(&toc.stdout).trim().to_string();
+    let status_str = if archive_ok { "VERIFIED" } else { "FAILED" };
+
+    sqlx::query(
+        r#"
+        INSERT INTO backup_verifications
+            (backup_filename, backup_size_bytes, sha256, status, detail, verified_by, verified_at)
+        VALUES ($1, $2, $3, $4, $5, $6, now())
+        "#,
+    )
+    .bind(&filename)
+    .bind(size_bytes as i64)
+    .bind(&sha256)
+    .bind(status_str)
+    .bind(serde_json::json!({
+        "archive_ok": archive_ok,
+        "toc_lines": toc_note.lines().count(),
+        "stderr": String::from_utf8_lossy(&toc.stderr).trim(),
+    }))
+    .bind(Uuid::parse_str(&auth.claims.sub).ok())
+    .execute(pool)
+    .await?;
+
+    crate::common::audit::write_audit(
+        pool,
+        Uuid::parse_str(&auth.claims.sub).ok(),
+        "BACKUP_VERIFIED",
+        "backup",
+        None,
+        None,
+        serde_json::json!({ "filename": &filename, "size_bytes": size_bytes }),
+    )
+    .await;
+
+    if !archive_ok {
+        return Err(crate::common::errors::AppError::Internal(
+            "Backup archive could not be read by pg_restore".to_string(),
+        ));
+    }
+
+    Ok(ApiResponse::ok_with_message(
+        serde_json::json!({
+            "filename": filename,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "status": status_str,
+        }),
+        "Backup verified",
+    ))
+}
+
+fn sha256_hex(path: &std::path::Path) -> Result<String, std::io::Error> {
+    use sha2::Digest;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
 }

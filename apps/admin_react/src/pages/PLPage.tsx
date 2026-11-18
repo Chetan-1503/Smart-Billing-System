@@ -3,10 +3,8 @@ import { Download } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import type { CategoryTotal, ProfitReportRow } from '../api/types';
-import { ErrorBanner, PageHeader } from '../components/ui';
+import { ErrorBanner, PageHeader, formatMoney as money } from '../components/ui';
 import { downloadCsv } from '../utils/csv';
-
-const money = (v: number): string => v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const monthBounds = (period: string): { from: string; to: string } => {
   const [y, m] = period.split('-').map(Number);

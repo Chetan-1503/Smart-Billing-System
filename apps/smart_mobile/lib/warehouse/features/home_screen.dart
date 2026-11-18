@@ -6,6 +6,7 @@ import '../state/warehouse_controller.dart';
 import 'expiry_tracker_screen.dart';
 import 'scan_barcode_sheet.dart';
 import 'stock_audit_screen.dart';
+import 'sync_diagnostics_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -18,7 +19,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _barcodeController = TextEditingController();
-  final TextEditingController _countController = TextEditingController(text: '1');
+  final TextEditingController _countController = TextEditingController(
+    text: '1',
+  );
 
   @override
   void dispose() {
@@ -89,7 +92,10 @@ class _HomeScreenState extends State<HomeScreen> {
               const SizedBox(height: 16),
               _buildSummary(context, inventory, tasks, alerts),
               const SizedBox(height: 16),
-              Text('Warehouse Modules', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Warehouse Modules',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -100,7 +106,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => StockAuditScreen(controller: widget.controller),
+                              builder: (_) => StockAuditScreen(
+                                controller: widget.controller,
+                              ),
                             ),
                           );
                         },
@@ -111,9 +119,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Icon(Icons.inventory_sharp, size: 28),
                               SizedBox(height: 8),
-                              Text('Physical Audit',
-                                  style: TextStyle(fontWeight: FontWeight.bold)),
-                              Text('Scan & count shelf stock', style: TextStyle(fontSize: 12)),
+                              Text(
+                                'Physical Audit',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                'Scan & count shelf stock',
+                                style: TextStyle(fontSize: 12),
+                              ),
                             ],
                           ),
                         ),
@@ -128,7 +141,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => ExpiryTrackerScreen(controller: widget.controller),
+                              builder: (_) => ExpiryTrackerScreen(
+                                controller: widget.controller,
+                              ),
                             ),
                           );
                         },
@@ -139,9 +154,14 @@ class _HomeScreenState extends State<HomeScreen> {
                             children: [
                               Icon(Icons.event_busy, size: 28),
                               SizedBox(height: 8),
-                              Text('Expiry Tracker',
-                                  style: TextStyle(fontWeight: FontWeight.bold)),
-                              Text('Inspect batch expiration', style: TextStyle(fontSize: 12)),
+                              Text(
+                                'Expiry Tracker',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                'Inspect batch expiration',
+                                style: TextStyle(fontSize: 12),
+                              ),
                             ],
                           ),
                         ),
@@ -150,18 +170,67 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              Card(
+                color: Theme.of(context).colorScheme.tertiaryContainer,
+                child: InkWell(
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const SyncDiagnosticsScreen(),
+                      ),
+                    );
+                  },
+                  child: const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Icon(Icons.sync_alt, size: 28),
+                        SizedBox(width: 16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Sync Diagnostics',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              Text(
+                                'Inspect pending / processed / failed sync events & retry',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
               const SizedBox(height: 16),
-              Text('Stock Alerts', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Stock Alerts',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
-              ...alerts.map((item) => _AlertCard(item: item)).toList(),
+              ...alerts.map((item) => _AlertCard(item: item)),
               const SizedBox(height: 16),
               Text('Inventory', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              ...inventory.map((item) => _InventoryCard(item: item, controller: widget.controller)).toList(),
+              ...inventory
+                  .map(
+                    (item) => _InventoryCard(
+                      item: item,
+                      controller: widget.controller,
+                    ),
+                  ),
               const SizedBox(height: 16),
-              Text('Warehouse Tasks', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Warehouse Tasks',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 8),
-              ...tasks.map((task) => _TaskCard(task: task)).toList(),
+              ...tasks.map((task) => _TaskCard(task: task)),
             ],
           );
         },
@@ -274,12 +343,14 @@ class _InventoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lowStock = item.onHand <= item.reorderPoint;
+    final lowStock = item.isLowStock;
     return Card(
       elevation: 0,
       child: ListTile(
         title: Text('${item.name} (${item.sku})'),
-        subtitle: Text('Batch ${item.batchNo} · Exp ${item.expiryLabel} · On hand ${item.onHand}'),
+        subtitle: Text(
+          'Batch ${item.batchNo} · Exp ${item.expiryLabel} · On hand ${item.onHand}',
+        ),
         trailing: FilledButton.tonal(
           onPressed: () async {
             await controller.adjustStock(item.sku, 1);
@@ -303,7 +374,9 @@ class _AlertCard extends StatelessWidget {
       child: ListTile(
         leading: const Icon(Icons.warning_amber_rounded),
         title: Text(item.name),
-        subtitle: Text('Low stock: ${item.onHand} / reorder at ${item.reorderPoint}'),
+        subtitle: Text(
+          'Low stock: ${item.onHand} / reorder at ${item.reorderPoint}',
+        ),
       ),
     );
   }

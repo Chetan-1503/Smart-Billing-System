@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Backups & verification",
+  "description": "PostgreSQL custom-format (pg_dump) backup creation, listing and integrity verification.",
+  "endpoints": {
+    "list": { "method": "GET", "path": "/admin/backups", "response": "BackupFile[]", "auth": "ADMIN" },
+    "create": { "method": "POST", "path": "/admin/backups", "response": "BackupResult", "auth": "ADMIN" },
+    "restore": { "method": "POST", "path": "/admin/backups/{filename}/restore", "body": "{ confirm_filename: string }", "auth": "ADMIN", "note": "confirm_filename must match the URL filename exactly; destructive." },
+    "verify": { "method": "POST", "path": "/admin/backups/{filename}/verify", "response": "VerifyResult", "auth": "ADMIN" }
+  },
+  "BackupFile": {
+    "type": "object",
+    "properties": {
+      "filename": { "type": "string", "description": "smart_billing_YYYYMMDD_HHMMSS.dump" },
+      "created_at": { "type": "string", "format": "date-time" },
+      "size_bytes": { "type": "integer" }
+    }
+  },
+  "BackupResult": {
+    "type": "object",
+    "required": ["filename", "size_bytes"],
+    "properties": {
+      "filename": { "type": "string" },
+      "size_bytes": { "type": "integer" }
+    }
+  },
+  "VerifyResult": {
+    "type": "object",
+    "required": ["filename", "size_bytes", "sha256", "status"],
+    "properties": {
+      "filename": { "type": "string" },
+      "size_bytes": { "type": "integer" },
+      "sha256": { "type": "string", "description": "Hex digest; integrity check." },
+      "status": { "enum": ["VERIFIED", "FAILED"] }
+    }
+  },
+  "invariants": [
+    "Verification = SHA-256 of the archive + pg_restore --list (structural read of the TOC). No isolated restore (no CREATEDB privileges in the app role).",
+    "Every verify inserts a row into backup_verifications and writes a BACKUP_VERIFIED audit entry.",
+    "Filenames are validated against traversal (no .., no slash); archives live in the configured backups dir.",
+    "Restore requires an exact confirm_filename match."
+  ]
+}

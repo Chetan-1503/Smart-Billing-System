@@ -1,4 +1,5 @@
 pub mod counts;
+pub mod fefo;
 
 use std::sync::Arc;
 
@@ -29,7 +30,7 @@ pub struct InventoryStock {
     pub product_id: Uuid,
     pub sku: String,
     pub name: String,
-    pub stock_quantity: i32,
+    pub stock_quantity: f64,
     pub min_stock_level: i32,
     pub stock_status: String,
 }
@@ -37,7 +38,7 @@ pub struct InventoryStock {
 #[derive(Debug, Deserialize)]
 pub struct InventoryAdjustRequest {
     pub product_id: Uuid,
-    pub adjustment_qty: i32,
+    pub adjustment_qty: f64,
     pub reason: String,
     pub adjusted_by: String,
 }
@@ -111,7 +112,7 @@ pub async fn adjust_inventory(
     let mut tx = pool.begin().await?;
 
     // Authoritative current stock, locked for the duration of the transaction
-    let current: Option<i32> = sqlx::query_scalar(
+    let current: Option<f64> = sqlx::query_scalar(
         "SELECT stock_quantity FROM products WHERE id = $1 FOR UPDATE",
     )
     .bind(req.product_id)
@@ -121,7 +122,7 @@ pub async fn adjust_inventory(
     let before = current.ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
     let after = before + req.adjustment_qty;
 
-    if after < 0 {
+    if after < 0.0 {
         return Err(AppError::BadRequest("Adjustment would make stock negative".to_string()));
     }
 
@@ -131,30 +132,32 @@ pub async fn adjust_inventory(
         .execute(&mut *tx)
         .await?;
 
-    // Inventory ledger entry — always recorded, never a blind overwrite
-    sqlx::query(
-        r#"
-        INSERT INTO inventory_transactions
-            (product_id, transaction_type, reference_type, quantity_change, quantity_before, quantity_after, notes)
-        VALUES ($1, 'ADJUSTMENT', 'MANUAL', $2, $3, $4, $5)
-        "#,
-    )
-    .bind(req.product_id)
-    .bind(req.adjustment_qty)
-    .bind(before)
-    .bind(after)
-    .bind(&req.reason)
-    .execute(&mut *tx)
-    .await?;
-
-    // Stock adjustment record for auditability
-    sqlx::query(
-        "INSERT INTO stock_adjustments (product_id, adjustment_qty, reason, adjusted_by) VALUES ($1, $2, $3, $4)",
+    // Stock adjustment record for auditability — its id is the ledger reference
+    // (keeps reference_id non-null so /reports/ledger can always decode it).
+    let adjustment_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO stock_adjustments (product_id, adjustment_qty, reason, adjusted_by) VALUES ($1, $2, $3, $4) RETURNING id",
     )
     .bind(req.product_id)
     .bind(req.adjustment_qty)
     .bind(&req.reason)
     .bind(&req.adjusted_by)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    // Inventory ledger entry — always recorded, never a blind overwrite
+    sqlx::query(
+        r#"
+        INSERT INTO inventory_transactions
+            (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after, notes)
+        VALUES ($1, 'ADJUSTMENT', 'MANUAL', $2, $3, $4, $5, $6)
+        "#,
+    )
+    .bind(req.product_id)
+    .bind(adjustment_id)
+    .bind(req.adjustment_qty)
+    .bind(before)
+    .bind(after)
+    .bind(&req.reason)
     .execute(&mut *tx)
     .await?;
 

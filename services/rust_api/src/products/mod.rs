@@ -34,7 +34,9 @@ pub struct Product {
     pub cost_price: f64,
     pub selling_price: f64,
     pub gst_rate: f64,
-    pub stock_quantity: i32,
+    pub stock_quantity: f64,
+    pub is_weighted: bool,
+    pub quantity_precision: i32,
     pub is_active: bool,
     pub created_at: DateTime<Utc>,
 }
@@ -48,7 +50,9 @@ pub struct CreateProductRequest {
     pub barcode: Option<String>,
     pub selling_price: Option<f64>,
     pub gst_rate: Option<f64>,
-    pub stock_quantity: Option<i32>,
+    pub stock_quantity: Option<f64>,
+    pub is_weighted: Option<bool>,
+    pub quantity_precision: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,10 +64,12 @@ pub struct UpdateProductRequest {
     pub barcode: Option<String>,
     pub gst_rate: Option<f64>,
     pub is_active: Option<bool>,
+    pub is_weighted: Option<bool>,
+    pub quantity_precision: Option<i32>,
 }
 
 const PRODUCT_COLUMNS: &str =
-    "id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active, created_at";
+    "id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_weighted, quantity_precision, is_active, created_at";
 
 pub async fn list_products(
     State(state): State<Arc<AppState>>,
@@ -127,13 +133,15 @@ pub async fn create_product(
     let pool = require_pool(&state.pool)?;
 
     let gst_rate = req.gst_rate.unwrap_or(18.0);
-    let stock_qty = req.stock_quantity.unwrap_or(0);
+    let stock_qty = req.stock_quantity.unwrap_or(0.0);
     let selling_price = req.selling_price.unwrap_or_else(|| req.mrp);
+    let is_weighted = req.is_weighted.unwrap_or(false);
+    let quantity_precision = req.quantity_precision.unwrap_or(2);
 
     let product = sqlx::query_as::<_, Product>(&format!(
         r#"
-        INSERT INTO products (sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
+        INSERT INTO products (sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_weighted, quantity_precision, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)
         RETURNING {PRODUCT_COLUMNS}
         "#
     ))
@@ -145,6 +153,8 @@ pub async fn create_product(
     .bind(selling_price)
     .bind(gst_rate)
     .bind(stock_qty)
+    .bind(is_weighted)
+    .bind(quantity_precision)
     .fetch_one(pool)
     .await?;
 
@@ -174,7 +184,9 @@ pub async fn update_product(
             selling_price = COALESCE($5, selling_price),
             barcode = COALESCE($6, barcode),
             gst_rate = COALESCE($7, gst_rate),
-            is_active = COALESCE($8, is_active)
+            is_active = COALESCE($8, is_active),
+            is_weighted = COALESCE($9, is_weighted),
+            quantity_precision = COALESCE($10, quantity_precision)
         WHERE id = $1
         RETURNING {PRODUCT_COLUMNS}
         "#
@@ -187,6 +199,8 @@ pub async fn update_product(
     .bind(&req.barcode)
     .bind(req.gst_rate)
     .bind(req.is_active)
+    .bind(req.is_weighted)
+    .bind(req.quantity_precision)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
@@ -210,16 +224,16 @@ pub struct HistoryLedgerRow {
     pub transaction_type: String,
     pub reference_type: Option<String>,
     pub reference_id: Option<Uuid>,
-    pub quantity_change: i32,
-    pub quantity_before: i32,
-    pub quantity_after: i32,
+    pub quantity_change: f64,
+    pub quantity_before: f64,
+    pub quantity_after: f64,
     pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct HistorySaleRow {
     pub sale_id: Uuid,
-    pub quantity: i32,
+    pub quantity: f64,
     pub unit_price: f64,
     pub line_total: f64,
     pub created_at: DateTime<Utc>,

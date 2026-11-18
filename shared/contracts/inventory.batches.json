@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Inventory batches / lots",
+  "description": "Batch (lot) lanes created on purchase receipt, consumed FEFO on sales, topped back up exactly on cancels/returns. Live on-hand balance per batch.",
+  "endpoints": {
+    "report": { "method": "GET", "path": "/reports/batches?from=&to=&limit=", "response": "BatchReportRow[]" },
+    "receive_assignments": { "method": "POST", "path": "/purchases/{id}/receive", "body": "ReceivePurchaseRequest optional", "note": "Optional JSON body; omitting it keeps the legacy no-body receive flow." }
+  },
+  "batch_status_enum": ["VALID", "EXPIRING_SOON", "EXPIRED", "EMPTY"],
+  "ReceivePurchaseRequest": {
+    "type": "object",
+    "properties": {
+      "batch_assignments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["purchase_item_id", "quantity_received"],
+          "properties": {
+            "purchase_item_id": { "type": "string", "format": "uuid" },
+            "quantity_received": { "type": "number" },
+            "batch_no": { "type": ["string", "null"], "description": "Auto-generates BAT-XXXXXXXX when omitted." },
+            "manufacture_date": { "type": ["string", "null"], "format": "date" },
+            "expiry_date": { "type": ["string", "null"], "format": "date" },
+            "cost_price": { "type": ["number", "null"], "description": "Defaults to the purchase item unit cost." },
+            "mrp": { "type": ["number", "null"] }
+          }
+        }
+      }
+    }
+  },
+  "BatchReportRow": {
+    "type": "object",
+    "required": ["batch_id", "product_id", "sku", "product_name", "batch_no", "quantity_on_hand", "batch_status"],
+    "properties": {
+      "batch_id": { "type": "string", "format": "uuid" },
+      "product_id": { "type": "string", "format": "uuid" },
+      "sku": { "type": "string" },
+      "product_name": { "type": "string" },
+      "batch_no": { "type": "string" },
+      "quantity_on_hand": { "type": "number", "description": "Double precision; updated per lane move." },
+      "cost_price": { "type": ["number", "null"] },
+      "mrp": { "type": ["number", "null"] },
+      "expiry_date": { "type": ["string", "null"], "format": "date" },
+      "days_to_expiry": { "type": ["integer", "null"], "description": "expiry_date - CURRENT_DATE; null when no expiry." },
+      "batch_status": { "$ref": "#/batch_status_enum", "description": "EXPIRING_SOON = expiry within 30 days." }
+    }
+  },
+  "invariants": [
+    "FEFO ordering: (expiry_date IS NULL) ASC, expiry_date ASC NULLS LAST, created_at ASC, with row lock (FOR UPDATE) during deduction.",
+    "Sales never touch a NULL-expiry lane while any dated lane remains.",
+    "Cancel/return restores the exact lanes consumed (per reference's negative ledger rows).",
+    "product-level stock === SUM(batch_on_hand) for receipted products; leftover stock with no lanes is legacy data and is handled at product level.",
+    "Batch fetch/report ordering mirrors FEFO: expiry ASC NULLS LAST, then created_at ASC."
+  ]
+}

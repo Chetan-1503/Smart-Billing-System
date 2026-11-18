@@ -4,7 +4,7 @@ import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type { CustomerTransaction, SupplierPayment } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader, formatDateTime, formatMoney } from '../components/ui';
-import { Plus, Wallet } from 'lucide-react';
+import { PenLine, Plus, Wallet } from 'lucide-react';
 
 type Tab = 'suppliers' | 'customers';
 
@@ -27,6 +27,8 @@ interface CustomerRow {
   phone: string | null;
   loyalty_points: number;
   total_purchases: number;
+  balance: number;
+  credit_limit: number | null;
   is_active: boolean;
 }
 
@@ -290,13 +292,71 @@ const SuppliersTab: React.FC = () => {
 };
 
 const CustomersTab: React.FC = () => {
-  const { data: customers, isLoading, error } = useApi<CustomerRow[]>('/customers');
+  const { data: customers, isLoading, error, refetch } = useApi<CustomerRow[]>('/customers');
   const [banner, setBanner] = useState('');
   const [txnTarget, setTxnTarget] = useState<CustomerRow | null>(null);
   const [transactions, setTransactions] = useState<CustomerTransaction[] | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', email: '' });
+
+  const [payTarget, setPayTarget] = useState<CustomerRow | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [adjustTarget, setAdjustTarget] = useState<CustomerRow | null>(null);
+  const [adjustAmount, setAdjustAmount] = useState('');
+  const [adjustNote, setAdjustNote] = useState('');
+
+  const openPay = (c: CustomerRow) => {
+    setPayAmount(c.balance > 0 ? String(c.balance) : '');
+    setPayTarget(c);
+  };
+
+  const submitPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payTarget) return;
+    const amount = Number(payAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setBanner('Payment amount must be greater than zero');
+      return;
+    }
+    setSaving(true);
+    setBanner('');
+    try {
+      await apiClient.post(`/customers/${payTarget.id}/payments`, { amount, notes: `Payment via admin` });
+      setPayTarget(null);
+      await refetch();
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Failed to record payment');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjustTarget) return;
+    const amount = Number(adjustAmount);
+    if (!Number.isFinite(amount) || amount === 0) {
+      setBanner('Adjustment amount must be non-zero (positive adds a charge, negative gives credit)');
+      return;
+    }
+    setSaving(true);
+    setBanner('');
+    try {
+      await apiClient.post(`/customers/${adjustTarget.id}/adjustments`, {
+        amount,
+        notes: adjustNote.trim() || 'Manual adjustment via admin',
+      });
+      setAdjustTarget(null);
+      setAdjustAmount('');
+      setAdjustNote('');
+      await refetch();
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Failed to record adjustment');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const openTransactions = async (c: CustomerRow) => {
     setTxnTarget(c);
@@ -321,6 +381,7 @@ const CustomersTab: React.FC = () => {
       });
       setShowCreate(false);
       setForm({ name: '', phone: '', email: '' });
+      await refetch();
     } catch (err) {
       setBanner(err instanceof Error ? err.message : 'Failed to create customer');
     } finally {
@@ -350,6 +411,8 @@ const CustomersTab: React.FC = () => {
                   <th>Code</th>
                   <th>Name</th>
                   <th>Phone</th>
+                  <th>Balance Due</th>
+                  <th>Credit Limit</th>
                   <th>Loyalty Points</th>
                   <th>Total Purchases</th>
                   <th>Status</th>
@@ -362,22 +425,76 @@ const CustomersTab: React.FC = () => {
                     <td style={{ fontFamily: 'monospace' }}>{c.code ?? '—'}</td>
                     <td style={{ fontWeight: 600 }}>{c.name}</td>
                     <td>{c.phone ?? '—'}</td>
+                    <td style={{ color: c.balance > 0 ? 'var(--status-warning)' : 'var(--status-success)', fontWeight: 600 }}>
+                      {formatMoney(c.balance)}
+                    </td>
+                    <td>{c.credit_limit == null ? '—' : formatMoney(c.credit_limit)}</td>
                     <td>{c.loyalty_points}</td>
                     <td>{formatMoney(c.total_purchases)}</td>
                     <td><Badge label={c.is_active ? 'ACTIVE' : 'INACTIVE'} /></td>
                     <td>
-                      <button className="btn btn-secondary" onClick={() => openTransactions(c)}>Ledger</button>
+                      <div style={{ display: 'flex', gap: 'var(--space-1)' }}>
+                        <button className="btn btn-primary" style={{ padding: '4px 10px' }} onClick={() => openPay(c)} title="Collect payment">
+                          <Wallet size={14} />
+                        </button>
+                        <button className="btn btn-secondary" style={{ padding: '4px 10px' }}
+                          onClick={() => { setAdjustTarget(c); setAdjustAmount(''); setAdjustNote(''); }} title="Adjust balance">
+                          <PenLine size={14} />
+                        </button>
+                        <button className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => openTransactions(c)}>Ledger</button>
+                      </div>
                     </td>
                   </tr>
                 ))}
                 {!isLoading && (customers ?? []).length === 0 && (
-                  <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-6)' }}>No customers yet</td></tr>
+                  <tr><td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-6)' }}>No customers yet</td></tr>
                 )}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {payTarget && (
+        <Modal title={`Collect Payment — ${payTarget.name}`} onClose={() => setPayTarget(null)}>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-4)' }}>
+            Balance due: <strong style={{ color: 'var(--text-primary)' }}>{formatMoney(payTarget.balance)}</strong>
+          </p>
+          <form onSubmit={submitPayment}>
+            <div className="input-group">
+              <label className="input-label">Amount Received (₹) *</label>
+              <input className="input-field" type="number" min="0.01" step="0.01" value={payAmount}
+                onChange={(e) => setPayAmount(e.target.value)} required />
+            </div>
+            <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+              {saving ? 'Recording…' : 'Record Payment'}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {adjustTarget && (
+        <Modal title={`Adjust Balance — ${adjustTarget.name}`} onClose={() => setAdjustTarget(null)}>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: 'var(--space-4)' }}>
+            Balance due: <strong style={{ color: 'var(--text-primary)' }}>{formatMoney(adjustTarget.balance)}</strong>
+            {' '}· Positive amount <strong>increases</strong> what they owe, negative <strong>reduces</strong> it.
+          </p>
+          <form onSubmit={submitAdjustment}>
+            <div className="input-group">
+              <label className="input-label">Amount (₹, can be negative) *</label>
+              <input className="input-field" type="number" step="0.01" value={adjustAmount}
+                onChange={(e) => setAdjustAmount(e.target.value)} required />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Note</label>
+              <input className="input-field" value={adjustNote} onChange={(e) => setAdjustNote(e.target.value)} />
+            </div>
+            <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
+              {saving ? 'Saving…' : 'Apply Adjustment'}
+            </button>
+          </form>
+        </Modal>
+      )}
 
       {txnTarget && (
         <Modal title={`Ledger — ${txnTarget.name}`} onClose={() => setTxnTarget(null)} width={680}>

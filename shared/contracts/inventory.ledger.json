@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Inventory movement ledger",
+  "description": "Every stock movement ever written, newest first: sales, returns, purchases, purchase returns, adjustments and per-batch FEFO lane moves.",
+  "endpoints": {
+    "ledger": { "method": "GET", "path": "/reports/ledger?from=&to=&limit=", "response": "LedgerReportRow[]" }
+  },
+  "query_params": {
+    "from": { "type": ["string", "null"], "format": "date" },
+    "to": { "type": ["string", "null"], "format": "date" },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 5000 }
+  },
+  "transaction_type_enum": ["SALE", "RETURN", "PURCHASE", "PURCHASE_RETURN", "ADJUSTMENT", "STOCK_AUDIT"],
+  "LedgerReportRow": {
+    "type": "object",
+    "required": ["id", "created_at", "transaction_type", "reference_type", "reference_id", "sku", "quantity_change"],
+    "properties": {
+      "id": { "type": "string", "format": "uuid" },
+      "created_at": { "type": "string", "format": "date-time" },
+      "transaction_type": { "$ref": "#/transaction_type_enum" },
+      "reference_type": { "type": "string", "description": "Source document, e.g. SALE / RETURN / PURCHASE / PURCHASE_RETURN / STOCK_ADJUSTED." },
+      "reference_id": { "type": "string", "format": "uuid", "description": "Source document id (sale_id, return_id, ...)." },
+      "product_id": { "type": ["string", "null"], "format": "uuid" },
+      "sku": { "type": "string" },
+      "product_name": { "type": "string" },
+      "batch_no": { "type": ["string", "null"], "description": "Populated for lane-level FEFO moves; null for product-level legacy rows." },
+      "quantity_change": { "type": "number", "description": "Signed: negative for deductions, positive for restock/adjustments." },
+      "quantity_before": { "type": "number" },
+      "quantity_after": { "type": "number" },
+      "performed_by": { "type": ["string", "null"], "description": "Resolved username of the acting user." }
+    }
+  },
+  "invariants": [
+    "quantity_after - quantity_before === quantity_change (per row).",
+    "Joining reference_type/reference_id against the source ledger (e.g. SALE rows) lets a cancel restore the exact lanes it consumed."
+  ]
+}

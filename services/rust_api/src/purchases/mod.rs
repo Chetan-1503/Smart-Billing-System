@@ -41,8 +41,8 @@ pub struct PurchaseItem {
     pub id: Uuid,
     pub purchase_id: Uuid,
     pub product_id: Uuid,
-    pub quantity_ordered: i32,
-    pub quantity_received: i32,
+    pub quantity_ordered: f64,
+    pub quantity_received: f64,
     pub unit_cost: f64,
     pub line_total: f64,
 }
@@ -65,9 +65,22 @@ pub struct CreatePurchaseRequest {
 #[derive(Debug, Deserialize)]
 pub struct CreatePurchaseItem {
     pub product_id: Uuid,
-    pub quantity_ordered: i32,
+    pub quantity_ordered: f64,
     pub unit_cost: f64,
     pub gst_rate: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReceivePurchaseRequest {
+    /// Optional per-item batch/lot metadata captured at the receiving counter.
+    pub batch_assignments: Option<Vec<ReceiveBatchAssignment>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReceiveBatchAssignment {
+    pub purchase_item_id: Uuid,
+    pub batch_no: Option<String>,
+    pub expiry_date: Option<chrono::NaiveDate>,
 }
 
 pub async fn list_purchases(
@@ -119,12 +132,12 @@ pub async fn create_purchase(
     let purchase_id = Uuid::new_v4();
     let mut subtotal: f64 = 0.0;
     let mut tax_total: f64 = 0.0;
-    let mut line_items: Vec<(Uuid, Uuid, i32, f64, f64, f64)> = Vec::with_capacity(req.items.len());
+    let mut line_items: Vec<(Uuid, Uuid, f64, f64, f64, f64)> = Vec::with_capacity(req.items.len());
 
     // First pass — compute totals so the parent row can be inserted before children
     for item in &req.items {
         let gst_rate = item.gst_rate.unwrap_or(0.0);
-        let line_total = item.quantity_ordered as f64 * item.unit_cost;
+        let line_total = item.quantity_ordered * item.unit_cost;
         let tax_amount = line_total * (gst_rate / 100.0);
 
         subtotal += line_total;
@@ -184,7 +197,7 @@ pub async fn create_purchase(
             purchase_id,
             product_id: *product_id,
             quantity_ordered: *quantity_ordered,
-            quantity_received: 0,
+            quantity_received: 0.0,
             unit_cost: *unit_cost,
             line_total: *line_total,
         });
@@ -196,6 +209,20 @@ pub async fn create_purchase(
     )
     .bind(grand_total)
     .bind(req.supplier_id)
+    .execute(&mut *tx)
+    .await?;
+
+    // Post the payable to the supplier's running ledger.
+    sqlx::query(
+        r#"
+        INSERT INTO supplier_transactions
+            (supplier_id, transaction_type, amount, balance_after, reference_type, reference_id)
+        VALUES ($1, 'PURCHASE', $2, (SELECT outstanding_amount FROM suppliers WHERE id = $1), 'PURCHASE', $3)
+        "#,
+    )
+    .bind(req.supplier_id)
+    .bind(grand_total)
+    .bind(purchase_id)
     .execute(&mut *tx)
     .await?;
 
@@ -226,9 +253,19 @@ pub async fn create_purchase(
 
 pub async fn receive_purchase(
     State(state): State<Arc<AppState>>,
+    auth: crate::middleware::auth_guard::AuthUser,
     Path(id): Path<Uuid>,
+    body: Option<Json<ReceivePurchaseRequest>>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
     let pool = require_pool(&state.pool)?;
+    let performed_by = Uuid::parse_str(&auth.claims.sub).ok();
+    let req = body.map(|Json(r)| r).unwrap_or(ReceivePurchaseRequest { batch_assignments: None });
+    let assignments: std::collections::HashMap<Uuid, (Option<String>, Option<chrono::NaiveDate>)> =
+        req.batch_assignments
+            .unwrap_or_default()
+            .into_iter()
+            .map(|a| (a.purchase_item_id, (a.batch_no, a.expiry_date)))
+            .collect();
 
     let mut tx = pool.begin().await?;
 
@@ -239,7 +276,7 @@ pub async fn receive_purchase(
     .fetch_all(&mut *tx)
     .await?;
 
-    let mut stock_updates: Vec<(Uuid, i32)> = Vec::new();
+    let mut stock_updates: Vec<(Uuid, f64)> = Vec::new();
 
     for item in &items {
         if item.quantity_received >= item.quantity_ordered {
@@ -249,7 +286,7 @@ pub async fn receive_purchase(
         let to_receive = item.quantity_ordered - item.quantity_received;
 
         // Add to inventory atomically
-        let new_stock: Option<i32> = sqlx::query_scalar(
+        let new_stock: Option<f64> = sqlx::query_scalar(
             "UPDATE products SET stock_quantity = stock_quantity + $1 WHERE id = $2 RETURNING stock_quantity",
         )
         .bind(to_receive)
@@ -266,20 +303,53 @@ pub async fn receive_purchase(
             .execute(&mut *tx)
             .await?;
 
-        // Inventory ledger entry
+        // Inventory ledger entry — always records WHO performed the receipt.
         sqlx::query(
             r#"
             INSERT INTO inventory_transactions
-                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after)
-            SELECT id, 'PURCHASE', 'PURCHASE', $1, $2, stock_quantity - $2, stock_quantity
+                (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after, performed_by)
+            SELECT id, 'PURCHASE', 'PURCHASE', $1, $2, stock_quantity - $2, stock_quantity, $4
             FROM products WHERE id = $3
             "#,
         )
         .bind(id)
         .bind(to_receive)
         .bind(item.product_id)
+        .bind(performed_by)
         .execute(&mut *tx)
         .await?;
+
+        // Create the batch/lot lane so future sales can deduct FEFO.
+        let (batch_no, expiry_date) = assignments
+            .get(&item.id)
+            .cloned()
+            .unwrap_or((None, None));
+        let batch_no = batch_no.unwrap_or_else(|| {
+            format!("BAT-{}", &Uuid::new_v4().simple().to_string()[..8].to_uppercase())
+        });
+
+        sqlx::query(
+            r#"
+            INSERT INTO inventory_batches (product_id, batch_no, quantity_on_hand, mrp, cost_price, expiry_date)
+            SELECT $1, $2, $3, COALESCE(p.mrp, $4), $4, $5
+            FROM products p WHERE p.id = $1
+            "#,
+        )
+        .bind(item.product_id)
+        .bind(&batch_no)
+        .bind(to_receive)
+        .bind(item.unit_cost)
+        .bind(expiry_date)
+        .execute(&mut *tx)
+        .await?;
+
+        // Keep the PO line's batch metadata for reference.
+        sqlx::query("UPDATE purchase_items SET batch_no = $2, expiry_date = $3 WHERE id = $1")
+            .bind(item.id)
+            .bind(&batch_no)
+            .bind(expiry_date)
+            .execute(&mut *tx)
+            .await?;
     }
 
     sqlx::query(
