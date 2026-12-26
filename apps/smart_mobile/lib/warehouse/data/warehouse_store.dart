@@ -6,6 +6,21 @@ import 'package:sqflite/sqflite.dart';
 import '../models/inventory_item.dart';
 import '../models/sync_queue_item.dart';
 
+const _createInventory = '''
+  CREATE TABLE inventory_items (
+    sku TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    batch_no TEXT NOT NULL,
+    expiry_label TEXT NOT NULL,
+    on_hand REAL NOT NULL,
+    reorder_point INTEGER NOT NULL,
+    product_id TEXT,
+    barcode TEXT,
+    is_weighted INTEGER NOT NULL DEFAULT 0,
+    quantity_precision INTEGER NOT NULL DEFAULT 0
+  )
+''';
+
 class WarehouseStore {
   WarehouseStore._(this._database);
 
@@ -17,21 +32,9 @@ class WarehouseStore {
 
     final database = await openDatabase(
       path,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE inventory_items (
-            sku TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            batch_no TEXT NOT NULL,
-            expiry_label TEXT NOT NULL,
-            on_hand INTEGER NOT NULL,
-            reorder_point INTEGER NOT NULL,
-            product_id TEXT,
-            is_weighted INTEGER NOT NULL DEFAULT 0,
-            quantity_precision INTEGER NOT NULL DEFAULT 0
-          )
-        ''');
+        await db.execute(_createInventory);
 
         await db.execute('''
           CREATE TABLE task_history (
@@ -77,16 +80,10 @@ class WarehouseStore {
             )
           ''');
         }
-        if (oldVersion < 3) {
-          await db.execute(
-            'ALTER TABLE inventory_items ADD COLUMN product_id TEXT',
-          );
-          await db.execute(
-            'ALTER TABLE inventory_items ADD COLUMN is_weighted INTEGER NOT NULL DEFAULT 0',
-          );
-          await db.execute(
-            'ALTER TABLE inventory_items ADD COLUMN quantity_precision INTEGER NOT NULL DEFAULT 0',
-          );
+        if (oldVersion < 4) {
+          // Only a cache of server data (and once, demo rows): start clean.
+          await db.execute('DROP TABLE IF EXISTS inventory_items');
+          await db.execute(_createInventory);
         }
       },
     );
@@ -94,45 +91,13 @@ class WarehouseStore {
     return WarehouseStore._(database);
   }
 
-  Future<void> seedIfEmpty() async {
-    final count =
-        Sqflite.firstIntValue(
-          await _database.rawQuery('SELECT COUNT(*) FROM inventory_items'),
-        ) ??
-        0;
-    if (count > 0) {
-      return;
+  /// Replace the cached catalog with what the server just sent.
+  Future<void> replaceInventory(List<InventoryItem> items) async {
+    final batch = _database.batch()..delete('inventory_items');
+    for (final item in items) {
+      batch.insert('inventory_items', _inventoryToMap(item));
     }
-
-    final batch = _database.batch();
-    batch.insert(
-      'inventory_items',
-      _seedInventory('MILK-001', 'Milk 1L', 'BATCH001', '20 Aug 2026', 12, 15),
-    );
-    batch.insert(
-      'inventory_items',
-      _seedInventory(
-        'RICE-001',
-        'Rice 5kg',
-        'BATCH110',
-        '12 Dec 2026',
-        34,
-        10,
-        isWeighted: true,
-        quantityPrecision: 2,
-      ),
-    );
-    batch.insert(
-      'inventory_items',
-      _seedInventory('SOAP-001', 'Bath Soap', 'BATCH501', '04 Oct 2027', 8, 12),
-    );
     await batch.commit(noResult: true);
-
-    await appendTask(
-      activityType: 'seed',
-      title: 'Warehouse loaded',
-      description: 'Demo inventory has been seeded into local storage.',
-    );
   }
 
   Future<List<InventoryItem>> loadInventory() async {
@@ -144,9 +109,10 @@ class WarehouseStore {
             name: row['name'] as String,
             batchNo: row['batch_no'] as String,
             expiryLabel: row['expiry_label'] as String,
-            onHand: row['on_hand'] as int,
+            onHand: (row['on_hand'] as num).toDouble(),
             reorderPoint: row['reorder_point'] as int,
             productId: row['product_id'] as String?,
+            barcode: row['barcode'] as String?,
             isWeighted: (row['is_weighted'] as int? ?? 0) != 0,
             quantityPrecision: row['quantity_precision'] as int? ?? 0,
           ),
@@ -203,7 +169,7 @@ class WarehouseStore {
       'event_type': eventType,
       'payload': jsonEncode(payload),
       'status': 'pending',
-      'occurred_at': DateTime.now().toIso8601String(),
+      'occurred_at': DateTime.now().toUtc().toIso8601String(),
       'created_at': DateTime.now().toIso8601String(),
       'retry_count': 0,
     });
@@ -256,12 +222,6 @@ class WarehouseStore {
     );
   }
 
-  Future<void> resetDemoData() async {
-    await _database.delete('task_history');
-    await _database.delete('inventory_items');
-    await seedIfEmpty();
-  }
-
   Map<String, Object?> _inventoryToMap(InventoryItem item) {
     return {
       'sku': item.sku,
@@ -271,31 +231,9 @@ class WarehouseStore {
       'on_hand': item.onHand,
       'reorder_point': item.reorderPoint,
       'product_id': item.productId,
+      'barcode': item.barcode,
       'is_weighted': item.isWeighted ? 1 : 0,
       'quantity_precision': item.quantityPrecision,
-    };
-  }
-
-  Map<String, Object?> _seedInventory(
-    String sku,
-    String name,
-    String batchNo,
-    String expiryLabel,
-    int onHand,
-    int reorderPoint, {
-    bool isWeighted = false,
-    int quantityPrecision = 0,
-  }) {
-    return {
-      'sku': sku,
-      'name': name,
-      'batch_no': batchNo,
-      'expiry_label': expiryLabel,
-      'on_hand': onHand,
-      'reorder_point': reorderPoint,
-      'product_id': null,
-      'is_weighted': isWeighted ? 1 : 0,
-      'quantity_precision': quantityPrecision,
     };
   }
 }

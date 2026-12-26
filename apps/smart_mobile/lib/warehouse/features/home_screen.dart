@@ -71,10 +71,14 @@ class _HomeScreenState extends State<HomeScreen> {
         actions: [
           IconButton(
             onPressed: () async {
-              await widget.controller.resetDemoState();
+              final messenger = ScaffoldMessenger.of(context);
+              final ok = await widget.controller.refresh();
+              messenger.showSnackBar(
+                SnackBar(content: Text(ok ? 'Stock updated.' : 'Offline: showing the last saved stock.')),
+              );
             },
             icon: const Icon(Icons.refresh),
-            tooltip: 'Reset demo data',
+            tooltip: 'Refresh stock',
           ),
         ],
       ),
@@ -349,7 +353,7 @@ class _InventoryCard extends StatelessWidget {
       child: ListTile(
         title: Text('${item.name} (${item.sku})'),
         subtitle: Text(
-          'Batch ${item.batchNo} · Exp ${item.expiryLabel} · On hand ${item.onHand}',
+          'Batch ${item.batchNo} · Exp ${item.expiryLabel} · On hand ${item.onHandLabel}',
         ),
         trailing: FilledButton.tonal(
           onPressed: () async {
@@ -375,7 +379,7 @@ class _AlertCard extends StatelessWidget {
         leading: const Icon(Icons.warning_amber_rounded),
         title: Text(item.name),
         subtitle: Text(
-          'Low stock: ${item.onHand} / reorder at ${item.reorderPoint}',
+          'Low stock: ${item.onHandLabel} / reorder at ${item.reorderPoint}',
         ),
       ),
     );

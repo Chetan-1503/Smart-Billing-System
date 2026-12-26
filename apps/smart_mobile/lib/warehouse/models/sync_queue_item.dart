@@ -25,7 +25,7 @@ class SyncQueueItem {
       'event_id': eventId,
       'device_id': deviceId,
       'payload': jsonDecode(payload),
-      'occurred_at': occurredAt.toIso8601String(),
+      'occurred_at': occurredAt.toUtc().toIso8601String(),
     };
   }
 }

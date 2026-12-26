@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
+import 'session.dart';
 
 class ApiException implements Exception {
   final int statusCode;
@@ -25,12 +26,13 @@ class ApiClient {
     return 'http://127.0.0.1:8000';
   }
 
-  String? accessToken;
+  Future<http.Response> _get(Uri uri) =>
+      Session.send(baseUrl, (headers) => http.get(uri, headers: headers));
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        if (accessToken != null) 'Authorization': 'Bearer $accessToken',
-      };
+  Future<http.Response> _post(Uri uri, Object body) => Session.send(
+        baseUrl,
+        (headers) => http.post(uri, headers: headers, body: jsonEncode(body)),
+      );
 
   dynamic _decode(http.Response res) {
     final body = jsonDecode(utf8.decode(res.bodyBytes));
@@ -46,34 +48,32 @@ class ApiClient {
   Future<LoginResult> login(String username, String password) async {
     final res = await http.post(
       Uri.parse('$baseUrl/auth/login'),
-      headers: _headers,
+      headers: const {'Content-Type': 'application/json'},
       body: jsonEncode({'username': username, 'password': password}),
     );
     final body = jsonDecode(utf8.decode(res.bodyBytes));
     if (res.statusCode >= 200 && res.statusCode < 300) {
       final token = LoginResult.fromJson(body as Map<String, dynamic>);
-      accessToken = token.accessToken;
       return token;
     }
-    throw ApiException(res.statusCode, (body['message'] as String?) ?? 'Login failed');
+    throw ApiException(res.statusCode, ((body['error'] as Map<String, dynamic>?)?['message'] as String?) ?? 'Login failed');
   }
 
   Future<List<Product>> getProducts() async {
-    final res = await http.get(Uri.parse('$baseUrl/products'), headers: _headers);
+    final res = await _get(Uri.parse('$baseUrl/products'));
     final data = _decode(res) as List<dynamic>;
     return data.map((e) => Product.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Product> getProductByBarcode(String barcode) async {
-    final res = await http.get(
+    final res = await _get(
       Uri.parse('$baseUrl/products/barcode/${Uri.encodeComponent(barcode)}'),
-      headers: _headers,
     );
     return Product.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
   Future<List<InventoryRow>> getInventory() async {
-    final res = await http.get(Uri.parse('$baseUrl/inventory'), headers: _headers);
+    final res = await _get(Uri.parse('$baseUrl/inventory'));
     final data = _decode(res) as List<dynamic>;
     return data.map((e) => InventoryRow.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -82,38 +82,31 @@ class ApiClient {
     String productId,
     int qty,
     String reason,
-    String adjustedBy,
   ) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/inventory/adjust'),
-      headers: _headers,
-      body: jsonEncode({
-        'product_id': productId,
-        'adjustment_qty': qty,
-        'reason': reason,
-        'adjusted_by': adjustedBy,
-      }),
-    );
+    final res = await _post(Uri.parse('$baseUrl/inventory/adjust'), {
+      'product_id': productId,
+      'adjustment_qty': qty,
+      'reason': reason,
+    });
     return InventoryAdjustResult.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
   Future<List<Purchase>> getPurchases() async {
-    final res = await http.get(Uri.parse('$baseUrl/purchases'), headers: _headers);
+    final res = await _get(Uri.parse('$baseUrl/purchases'));
     final data = _decode(res) as List<dynamic>;
     return data.map((e) => Purchase.fromJson(e as Map<String, dynamic>)).toList();
   }
 
   Future<Map<String, dynamic>> receivePurchase(String purchaseId) async {
-    final res = await http.post(
+    final res = await _post(
       Uri.parse('$baseUrl/purchases/$purchaseId/receive'),
-      headers: _headers,
-      body: '{}',
+      const <String, Object?>{},
     );
     return _decode(res) as Map<String, dynamic>;
   }
 
   Future<List<Supplier>> getSuppliers() async {
-    final res = await http.get(Uri.parse('$baseUrl/suppliers'), headers: _headers);
+    final res = await _get(Uri.parse('$baseUrl/suppliers'));
     final data = _decode(res) as List<dynamic>;
     return data.map((e) => Supplier.fromJson(e as Map<String, dynamic>)).toList();
   }
@@ -126,7 +119,7 @@ class ApiClient {
       if (to != null) 'to': to,
     };
     final uri = Uri.parse('$baseUrl/reports/sales').replace(queryParameters: params.isEmpty ? null : params);
-    final res = await http.get(uri, headers: _headers);
+    final res = await _get(uri);
     final data = _decode(res) as List<dynamic>;
     return data.map((e) => SalesReportRow.fromJson(e as Map<String, dynamic>)).toList();
   }

@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import '../../core/api_client.dart';
 import '../../theme.dart';
 import '../models/sync_diagnostics.dart';
-import '../services/mobile_auth.dart';
+import '../../core/session.dart';
 
 /// Lightweight sync health view backed by the server-side sync log:
 /// pending/processed/failed counts (GET /sync/status), the last N events
@@ -32,11 +32,7 @@ class _SyncDiagnosticsScreenState extends State<SyncDiagnosticsScreen> {
   }
 
   Future<Map<String, String>?> _authHeaders() async {
-    final ok = await MobileAuth.ensureLoggedIn();
-    if (!ok) {
-      return null;
-    }
-    return MobileAuth.authHeaders();
+    return Session.isActive ? Session.headers() : null;
   }
 
   Object? _unwrap(http.Response res) {

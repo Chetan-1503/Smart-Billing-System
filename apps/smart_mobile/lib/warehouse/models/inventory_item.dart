@@ -11,6 +11,7 @@ class InventoryItem {
     required this.onHand,
     required this.reorderPoint,
     this.productId,
+    this.barcode,
     this.isWeighted = false,
     this.quantityPrecision = 0,
     this.shelfLocation = defaultShelfLocation,
@@ -23,9 +24,10 @@ class InventoryItem {
   final String name;
   final String batchNo;
   final String expiryLabel;
-  final int onHand;
+  final double onHand;
   final int reorderPoint;
   final String? productId;
+  final String? barcode;
   final bool isWeighted;
   final int quantityPrecision;
   final String shelfLocation;
@@ -34,6 +36,16 @@ class InventoryItem {
   final double gstRate;
 
   bool get isLowStock => onHand <= reorderPoint;
+
+  /// 12 for pieces, 3.25 for weighed goods.
+  String get onHandLabel =>
+      isWeighted ? onHand.toStringAsFixed(quantityPrecision.clamp(0, 6)) : onHand.toStringAsFixed(0);
+
+  /// True when [code] is this item's barcode, SKU or batch number.
+  bool matches(String code) {
+    final wanted = code.trim().toLowerCase();
+    return [sku, barcode, batchNo].any((value) => value != null && value.toLowerCase() == wanted);
+  }
 
   /// Rounds a physical count to the item's configured precision (whole units
   /// for unweighted SKUs, up to 6 decimals for weighted scale items).
@@ -49,7 +61,7 @@ class InventoryItem {
     return (value * factor).round() / factor;
   }
 
-  InventoryItem copyWith({int? onHand, String? shelfLocation}) {
+  InventoryItem copyWith({double? onHand, String? shelfLocation}) {
     return InventoryItem(
       sku: sku,
       name: name,
@@ -58,6 +70,7 @@ class InventoryItem {
       onHand: onHand ?? this.onHand,
       reorderPoint: reorderPoint,
       productId: productId,
+      barcode: barcode,
       isWeighted: isWeighted,
       quantityPrecision: quantityPrecision,
       shelfLocation: shelfLocation ?? this.shelfLocation,

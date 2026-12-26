@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../core/api_client.dart';
 import 'features/home_screen.dart';
-import 'services/mobile_auth.dart';
 import 'state/warehouse_controller.dart';
 
 /// Hosts the warehouse toolset (stock audit, expiry tracker, barcode scan)
@@ -47,13 +46,10 @@ class _WarehouseShellState extends State<WarehouseShell> {
   void _startSync(WarehouseController controller) {
     if (_syncStarted) return;
     _syncStarted = true;
-    // JWT is required by /sync/push; reuse the same credentials flow.
-    MobileAuth.login().then((_) {
-      if (!mounted) return;
-      controller.startSyncLoop(
-        Uri.parse('${ApiClient.baseUrl}/sync/push'),
-      );
-    });
+    // Upload what is waiting first, then fetch figures that include it.
+    controller
+        .startSyncLoop(Uri.parse('${ApiClient.baseUrl}/sync/push'))
+        .then((_) => controller.refresh());
   }
 
   @override

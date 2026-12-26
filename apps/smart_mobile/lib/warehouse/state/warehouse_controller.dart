@@ -2,13 +2,15 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/api_client.dart';
+import '../../core/session.dart';
 import '../data/warehouse_store.dart';
+import '../models/batch_lane.dart';
 import '../models/inventory_item.dart';
 import '../models/warehouse_task.dart';
-import '../services/mobile_auth.dart';
 import '../services/warehouse_sync_worker.dart';
 
 class WarehouseController extends ChangeNotifier {
@@ -16,27 +18,99 @@ class WarehouseController extends ChangeNotifier {
     required WarehouseStore store,
     required List<InventoryItem> inventory,
     required List<WarehouseTask> tasks,
+    required String deviceId,
   }) : _store = store,
        _inventory = inventory,
-       _tasks = tasks;
+       _tasks = tasks,
+       _deviceId = deviceId;
 
   static Future<WarehouseController> load() async {
     final store = await WarehouseStore.open();
-    await store.seedIfEmpty();
     final inventory = await store.loadInventory();
     final taskRows = await store.loadTaskHistory();
-    final tasks = taskRows.map(_taskFromRow).toList(growable: false);
+    final tasks = taskRows.map(_taskFromRow).toList();
+    final prefs = await SharedPreferences.getInstance();
+    final deviceId = prefs.getString('device_id') ?? 'mobile-${const Uuid().v4()}';
+    await prefs.setString('device_id', deviceId);
     return WarehouseController._(
       store: store,
       inventory: inventory,
       tasks: tasks,
+      deviceId: deviceId,
     );
+  }
+
+  /// Download products, stock and batches. Offline, the last copy stays.
+  Future<bool> refresh() async {
+    try {
+      final products = await _getList('/products');
+      final batches = await _nextBatches();
+      // Counts still waiting to upload are not in the server's figures yet.
+      if ((await _store.loadPendingSyncEvents()).isNotEmpty) {
+        return true;
+      }
+      final items = [
+        for (final json in products.cast<Map<String, dynamic>>())
+          InventoryItem(
+            sku: json['sku'] as String,
+            name: json['name'] as String,
+            productId: json['id'] as String,
+            barcode: json['barcode'] as String?,
+            batchNo: batches[json['id']]?.batchNo ?? '-',
+            expiryLabel: batches[json['id']]?.expiryDate ?? 'No expiry',
+            onHand: (json['stock_quantity'] as num).toDouble(),
+            reorderPoint: json['min_stock_level'] as int? ?? 0,
+            isWeighted: json['is_weighted'] as bool? ?? false,
+            quantityPrecision: json['quantity_precision'] as int? ?? 0,
+          ),
+      ];
+      await _store.replaceInventory(items);
+      _inventory
+        ..clear()
+        ..addAll(items);
+      notifyListeners();
+      return true;
+    } on Exception catch (error) {
+      debugPrint('Warehouse refresh failed: $error');
+      return false;
+    }
+  }
+
+  /// The batch that expires first, per product. Needs report access, so
+  /// roles without it simply see no batch details.
+  Future<Map<String, BatchLane>> _nextBatches() async {
+    final next = <String, BatchLane>{};
+    try {
+      for (final json in await _getList('/reports/batches?limit=5000')) {
+        final lane = BatchLane.fromJson(json as Map<String, dynamic>);
+        if (!lane.isEmpty && lane.productId != null) {
+          next.putIfAbsent(lane.productId!, () => lane); // sorted by expiry
+        }
+      }
+    } on Exception catch (error) {
+      debugPrint('Batches unavailable: $error');
+    }
+    return next;
+  }
+
+  Future<List<dynamic>> _getList(String path) async {
+    final response = await Session.send(
+      ApiClient.baseUrl,
+      (headers) => http
+          .get(Uri.parse('${ApiClient.baseUrl}$path'), headers: headers)
+          .timeout(const Duration(seconds: 15)),
+    );
+    if (response.statusCode != 200) {
+      throw http.ClientException('HTTP ${response.statusCode} for $path');
+    }
+    final body = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    return body['data'] as List<dynamic>? ?? const [];
   }
 
   final WarehouseStore _store;
   final List<InventoryItem> _inventory;
   final List<WarehouseTask> _tasks;
-  final String _deviceId = const Uuid().v4();
+  final String _deviceId;
   WarehouseSyncWorker? _syncWorker;
 
   List<InventoryItem> get inventory => List.unmodifiable(_inventory);
@@ -48,9 +122,7 @@ class WarehouseController extends ChangeNotifier {
       .toList(growable: false);
 
   Future<void> registerScan(String barcode, int quantity) async {
-    final index = _inventory.indexWhere(
-      (item) => item.sku == barcode || item.batchNo == barcode,
-    );
+    final index = _inventory.indexWhere((item) => item.matches(barcode));
     if (index == -1) {
       await _recordTask(
         activityType: 'unknown_barcode',
@@ -96,7 +168,7 @@ class WarehouseController extends ChangeNotifier {
       return;
     }
 
-    final nextCount = (_inventory[index].onHand + delta).clamp(0, 999999);
+    final nextCount = (_inventory[index].onHand + delta).clamp(0.0, 999999.0);
     final updatedItem = _inventory[index].copyWith(onHand: nextCount);
     _inventory[index] = updatedItem;
     await _store.saveInventoryItem(updatedItem);
@@ -126,15 +198,16 @@ class WarehouseController extends ChangeNotifier {
       }
 
       final index = _inventory.indexWhere((i) => i.sku == item.sku);
-      final expected = _inventory[index].onHand.toDouble();
+      final expected = _inventory[index].onHand;
       final roundedCount = item.roundQuantity(counted.clamp(0.0, 9999.0));
-      final adjustmentQty = roundedCount - expected;
+      // Rounded again: 0.3 - 0.1 is not exactly 0.2 in floating point.
+      final adjustmentQty = item.roundQuantity(roundedCount - expected);
       if (adjustmentQty == 0) {
         continue;
       }
 
       final updatedItem = _inventory[index].copyWith(
-        onHand: roundedCount.round().clamp(0, 999999),
+        onHand: roundedCount,
       );
       _inventory[index] = updatedItem;
       await _store.saveInventoryItem(updatedItem);
@@ -176,10 +249,7 @@ class WarehouseController extends ChangeNotifier {
     }
 
     final item = _inventory[index];
-    var productId = item.productId;
-    if (productId == null || productId.isEmpty) {
-      productId = (await _loadProductIndex())[sku]?.productId;
-    }
+    final productId = item.productId;
     if (productId == null || productId.isEmpty) {
       await _recordTask(
         activityType: 'sync_skipped',
@@ -201,22 +271,8 @@ class WarehouseController extends ChangeNotifier {
         'product_id': productId,
         'adjustment_qty': adjustmentQty,
         'reason': reason,
-        'adjusted_by': _deviceId,
       },
     );
-  }
-
-  Future<void> resetDemoState() async {
-    await _store.resetDemoData();
-    final inventory = await _store.loadInventory();
-    final taskRows = await _store.loadTaskHistory();
-    _inventory
-      ..clear()
-      ..addAll(inventory);
-    _tasks
-      ..clear()
-      ..addAll(taskRows.map(_taskFromRow));
-    notifyListeners();
   }
 
   Future<void> startSyncLoop(Uri endpointUri) async {
@@ -276,51 +332,6 @@ class WarehouseController extends ChangeNotifier {
     );
   }
 
-  Map<String, _RemoteProduct>? _productIndex;
-
-  /// Best-effort SKU → product id map, lazily fetched from GET /products and
-  /// cached for the session. Offline/unauthenticated calls yield an empty map.
-  Future<Map<String, _RemoteProduct>> _loadProductIndex() async {
-    final cached = _productIndex;
-    if (cached != null) {
-      return cached;
-    }
-    try {
-      final loggedIn = await MobileAuth.ensureLoggedIn();
-      if (!loggedIn) {
-        return const {};
-      }
-      final headers = MobileAuth.authHeaders();
-      final response = await http
-          .get(Uri.parse('${ApiClient.baseUrl}/products'), headers: headers)
-          .timeout(const Duration(seconds: 8));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        return const {};
-      }
-      final body =
-          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-      final data = body['data'] as List<dynamic>? ?? const [];
-      final index = <String, _RemoteProduct>{};
-      for (final item in data) {
-        final map = item as Map<String, dynamic>;
-        final sku = map['sku'] as String?;
-        final productId = map['id'] as String?;
-        if (sku == null || productId == null) {
-          continue;
-        }
-        index[sku] = _RemoteProduct(
-          productId: productId,
-          isWeighted: map['is_weighted'] as bool? ?? false,
-          quantityPrecision: map['quantity_precision'] as int? ?? 0,
-        );
-      }
-      _productIndex = index;
-      return index;
-    } catch (_) {
-      return const {};
-    }
-  }
-
   static IconData iconForActivity(String activityType) {
     switch (activityType) {
       case 'unknown_barcode':
@@ -343,16 +354,4 @@ class WarehouseController extends ChangeNotifier {
       icon: iconForActivity(row['activity_type'] ?? ''),
     );
   }
-}
-
-class _RemoteProduct {
-  const _RemoteProduct({
-    required this.productId,
-    required this.isWeighted,
-    required this.quantityPrecision,
-  });
-
-  final String productId;
-  final bool isWeighted;
-  final int quantityPrecision;
 }

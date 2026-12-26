@@ -39,7 +39,7 @@ class _StockAuditScreenState extends State<StockAuditScreen> {
   Future<void> _editCount(InventoryItem item) async {
     final controller = TextEditingController(
       text: _countLabel(
-        _physicalCounts[item.sku] ?? item.onHand.toDouble(),
+        _physicalCounts[item.sku] ?? item.onHand,
         item,
       ),
     );
@@ -94,17 +94,16 @@ class _StockAuditScreenState extends State<StockAuditScreen> {
     if (code == null || code.isEmpty) return;
 
     // Find matching item in inventory
-    final item = widget.controller.inventory.firstWhere(
-      (i) => i.sku.toLowerCase() == code.toLowerCase(),
-      orElse: () => InventoryItem(
-        sku: code,
-        name: 'Scanned Item ($code)',
-        batchNo: 'BATCH-AUDIT',
-        expiryLabel: 'N/A',
-        onHand: 0,
-        reorderPoint: 5,
-      ),
-    );
+    final item = widget.controller.inventory
+        .where((candidate) => candidate.matches(code))
+        .firstOrNull;
+    if (item == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$code is not in the catalog.')),
+      );
+      return;
+    }
 
     _recordCount(item.sku, 1);
 
@@ -212,8 +211,8 @@ class _StockAuditScreenState extends State<StockAuditScreen> {
                     : itemsAtLocation;
                 final item = list[index];
                 final physicalCount =
-                    _physicalCounts[item.sku] ?? item.onHand.toDouble();
-                final variance = physicalCount - item.onHand.toDouble();
+                    _physicalCounts[item.sku] ?? item.onHand;
+                final variance = physicalCount - item.onHand;
 
                 return Card(
                   elevation: 0,
@@ -242,7 +241,7 @@ class _StockAuditScreenState extends State<StockAuditScreen> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                'System On-Hand: ${item.onHand} | Audited: ${_countLabel(physicalCount, item)}',
+                                'System On-Hand: ${item.onHandLabel} | Audited: ${_countLabel(physicalCount, item)}',
                                 style: const TextStyle(fontSize: 13),
                               ),
                               if (variance != 0)

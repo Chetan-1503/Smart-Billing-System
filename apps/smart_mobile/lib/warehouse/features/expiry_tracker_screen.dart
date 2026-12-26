@@ -6,7 +6,7 @@ import 'package:http/http.dart' as http;
 import '../../core/api_client.dart';
 import '../../theme.dart';
 import '../models/batch_lane.dart';
-import '../services/mobile_auth.dart';
+import '../../core/session.dart';
 import '../state/warehouse_controller.dart';
 
 class ExpiryTrackerScreen extends StatefulWidget {
@@ -35,14 +35,12 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> {
       _error = null;
     });
     try {
-      final ok = await MobileAuth.ensureLoggedIn();
-      if (!ok) {
-        throw StateError('Not authenticated');
-      }
-      final headers = MobileAuth.authHeaders();
-      final res = await http.get(
-        Uri.parse('${ApiClient.baseUrl}/reports/batches?limit=200'),
-        headers: headers,
+      final res = await Session.send(
+        ApiClient.baseUrl,
+        (headers) => http.get(
+          Uri.parse('${ApiClient.baseUrl}/reports/batches?limit=200'),
+          headers: headers,
+        ),
       );
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw StateError('GET /reports/batches → HTTP ${res.statusCode}');
@@ -126,7 +124,7 @@ class _ExpiryTrackerScreenState extends State<ExpiryTrackerScreen> {
               ),
               trailing: Chip(
                 avatar: const Icon(Icons.inventory_2_outlined, size: 16),
-                label: Text('${item.onHand} units'),
+                label: Text('${item.onHandLabel} units'),
               ),
             ),
           );

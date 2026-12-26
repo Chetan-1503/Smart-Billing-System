@@ -83,7 +83,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
         row.productId,
         result.qty,
         result.reason.isEmpty ? 'OTHER' : result.reason,
-        AuthScope.of(context).username ?? 'mobile',
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

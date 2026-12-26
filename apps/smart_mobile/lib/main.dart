@@ -12,7 +12,6 @@ void main() async {
   final api = ApiClient();
   final auth = AuthState(api);
   await auth.restore();
-  debugPrint('SmartMobile base URL: ${ApiClient.baseUrl}');
   runApp(SmartMobileApp(auth: auth));
 }
 

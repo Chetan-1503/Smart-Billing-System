@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../../core/api_client.dart';
+import '../../core/session.dart';
 import '../data/warehouse_store.dart';
 import '../models/sync_diagnostics.dart';
-import 'mobile_auth.dart';
 
+/// Uploads queued warehouse events. An event leaves the queue only when the
+/// server confirms that exact event; everything else is sent again. That is
+/// safe because the server applies each event id once.
 class WarehouseSyncWorker {
   WarehouseSyncWorker({
     required WarehouseStore store,
@@ -23,72 +26,54 @@ class WarehouseSyncWorker {
   bool _syncInProgress = false;
 
   Future<void> start() async {
-    await syncNow();
     _timer ??= Timer.periodic(pollInterval, (_) => syncNow());
+    await syncNow();
   }
 
   Future<void> syncNow() async {
-    if (_syncInProgress) {
+    if (_syncInProgress || !Session.isActive) {
       return;
     }
-
     _syncInProgress = true;
     try {
-      final pendingEvents = await _store.loadPendingSyncEvents();
-      if (pendingEvents.isEmpty) {
+      final pending = await _store.loadPendingSyncEvents();
+      if (pending.isEmpty) {
         return;
       }
-
-      // The API enforces JWT + SYNC_DEVICE on every route.
-      final loggedIn = await MobileAuth.ensureLoggedIn();
-
-      final headers = MobileAuth.authHeaders();
-
-      final response = await http.post(
-        endpointUri,
-        headers: headers,
-        body: jsonEncode({
-          'events': pendingEvents
-              .map((event) => event.toJson())
-              .toList(growable: false),
-        }),
-      );
-
-      if (response.statusCode == 401 && loggedIn) {
-        // Token expired mid-session — refresh once and retry this batch.
-        MobileAuth.logout();
-        if (await MobileAuth.login()) {
-          _syncInProgress = false;
-          await syncNow();
-          return;
+      final ids = {for (final event in pending) event.eventId: event.id};
+      try {
+        final response = await Session.send(
+          ApiClient.baseUrl,
+          (headers) => http
+              .post(
+                endpointUri,
+                headers: headers,
+                body: jsonEncode({
+                  'events': [for (final event in pending) event.toJson()],
+                }),
+              )
+              .timeout(const Duration(seconds: 20)),
+        );
+        if (response.statusCode != 200) {
+          throw http.ClientException('HTTP ${response.statusCode}: ${response.body}');
         }
-      }
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        // A 2xx means the server ingested the batch. Duplicate event_ids are
-        // skipped server-side (skipped_duplicates) and count as success for
-        // those items — re-pushed event_ids reuse the persisted aggregate_id,
-        // so the server never applies them twice.
-        final result = _parseIngestResult(response.body);
-        debugPrint(
-          'Sync push: accepted=${result?.accepted} processed=${result?.processed} '
-          'skipped_duplicates=${result?.skippedDuplicates} status=${result?.status}',
+        final result = SyncIngestResult.fromJson(
+          jsonDecode(response.body) as Map<String, dynamic>,
         );
-        await _store.markEventsSynced(
-          pendingEvents.map((event) => event.id).toList(growable: false),
-        );
-      } else {
-        await _store.markEventsFailed(
-          pendingEvents.map((event) => event.id).toList(growable: false),
-          'HTTP ${response.statusCode}: ${response.body}',
-        );
+        await _store.markEventsSynced([
+          for (final event in result.results)
+            if (event.isStored && ids.containsKey(event.eventId)) ids[event.eventId]!,
+        ]);
+        for (final event in result.results) {
+          final id = ids[event.eventId];
+          if (!event.isStored && id != null) {
+            await _store.markEventsFailed([id], event.error ?? 'Rejected by server');
+          }
+        }
+      } on Exception catch (error) {
+        await _store.markEventsFailed(ids.values.toList(growable: false), error.toString());
       }
-    } catch (error) {
-      final pendingEvents = await _store.loadPendingSyncEvents();
-      await _store.markEventsFailed(
-        pendingEvents.map((event) => event.id).toList(growable: false),
-        error.toString(),
-      );
     } finally {
       _syncInProgress = false;
     }
@@ -96,18 +81,5 @@ class WarehouseSyncWorker {
 
   void dispose() {
     _timer?.cancel();
-  }
-
-  SyncIngestResult? _parseIngestResult(String body) {
-    try {
-      final decoded = jsonDecode(body);
-      final data = decoded is Map<String, dynamic> ? decoded['data'] : decoded;
-      if (data is Map<String, dynamic>) {
-        return SyncIngestResult.fromJson(data);
-      }
-    } catch (_) {
-      // Non-JSON error body — the caller already treats non-2xx as failure.
-    }
-    return null;
   }
 }

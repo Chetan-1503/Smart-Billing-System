@@ -2,53 +2,63 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api_client.dart';
+import 'session.dart';
 
 class AuthState extends ChangeNotifier {
+  AuthState(this.api) {
+    Session.onRenewed = _save;
+  }
+
   final ApiClient api;
 
-  String? _token;
   String? _username;
   String? _role;
 
-  String? get token => _token;
   String? get username => _username;
   String? get role => _role;
-  bool get isLoggedIn => _token != null;
-
-  AuthState(this.api);
+  bool get isLoggedIn => Session.isActive;
 
   Future<void> restore() async {
     final prefs = await SharedPreferences.getInstance();
-    _token = prefs.getString('token');
+    Session.accessToken = prefs.getString('token');
+    Session.refreshToken = prefs.getString('refresh_token');
     _username = prefs.getString('username');
     _role = prefs.getString('role');
-    if (_token != null) api.accessToken = _token;
     notifyListeners();
   }
 
   Future<void> login(String username, String password) async {
     final result = await api.login(username, password);
-    _token = result.accessToken;
+    Session.accessToken = result.accessToken;
+    Session.refreshToken = result.refreshToken;
     _username = result.username;
     _role = result.role;
-    api.accessToken = result.accessToken;
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('token', result.accessToken);
-    await prefs.setString('username', result.username);
-    await prefs.setString('role', result.role);
+    await _save();
     notifyListeners();
   }
 
   Future<void> logout() async {
-    _token = null;
+    Session.clear();
     _username = null;
     _role = null;
-    api.accessToken = null;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('token');
-    await prefs.remove('username');
-    await prefs.remove('role');
+    await _save();
     notifyListeners();
+  }
+
+  Future<void> _save() async {
+    final prefs = await SharedPreferences.getInstance();
+    final values = {
+      'token': Session.accessToken,
+      'refresh_token': Session.refreshToken,
+      'username': _username,
+      'role': _role,
+    };
+    for (final MapEntry(:key, :value) in values.entries) {
+      if (value == null) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, value);
+      }
+    }
   }
 }

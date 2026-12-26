@@ -1,13 +1,35 @@
-/// Parsed POST /sync/push response — the server's per-batch ingest summary.
-/// Duplicate event_ids are skipped (skipped_duplicates) and count as success.
+/// Outcome of one uploaded event.
+class SyncEventResult {
+  const SyncEventResult({required this.eventId, required this.status, this.error});
+
+  final String eventId;
+
+  /// processed | duplicate | failed
+  final String status;
+  final String? error;
+
+  bool get isStored => status == 'processed' || status == 'duplicate';
+
+  factory SyncEventResult.fromJson(Map<String, dynamic> json) {
+    return SyncEventResult(
+      eventId: json['event_id'] as String? ?? '',
+      status: json['status'] as String? ?? 'failed',
+      error: json['error'] as String?,
+    );
+  }
+}
+
+/// Parsed POST /sync/push response.
 class SyncIngestResult {
   const SyncIngestResult({
     required this.accepted,
     required this.processed,
     required this.skippedDuplicates,
     required this.status,
+    this.results = const [],
   });
 
+  final List<SyncEventResult> results;
   final int accepted;
   final int processed;
   final int skippedDuplicates;
@@ -19,6 +41,10 @@ class SyncIngestResult {
       processed: json['processed'] as int? ?? 0,
       skippedDuplicates: json['skipped_duplicates'] as int? ?? 0,
       status: json['status'] as String? ?? '',
+      results: [
+        for (final result in json['results'] as List<dynamic>? ?? const [])
+          SyncEventResult.fromJson(result as Map<String, dynamic>),
+      ],
     );
   }
 }
