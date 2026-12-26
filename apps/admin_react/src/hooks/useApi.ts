@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiClient } from '../api/client';
+import { live, makesStale } from '../api/live';
 import type { ApiResponse } from '../api/types';
 
 interface UseApiResult<T> {
@@ -41,6 +42,19 @@ export function useApi<T>(endpoint: string | null): UseApiResult<T> {
     // loading toggle that would otherwise happen inside the effect.
     fetchData(false);
   }, [fetchData]);
+
+  // Another till sold, received or counted something: refresh quietly.
+  // Bursts (one event per bill line) collapse into a single request.
+  useEffect(() => {
+    if (!endpoint) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = live.subscribe(({ event }) => {
+      if (!makesStale(event, endpoint)) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void fetchData(false), 400);
+    });
+    return () => { clearTimeout(timer); unsubscribe(); };
+  }, [endpoint, fetchData]);
 
   return { data, count, error, isLoading, refetch: fetchData };
 }

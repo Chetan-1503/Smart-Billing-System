@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Bot, X } from 'lucide-react';
 import { AIChatPanel } from './AIChatPanel';
 
 export const AIAssistantFloating: React.FC = () => {
   const [open, setOpen] = useState(false);
+  const onOwnPage = useLocation().pathname === '/ai-assistant';
   const drawerRef = useRef<HTMLDivElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
 
@@ -39,6 +41,8 @@ export const AIAssistantFloating: React.FC = () => {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   }, [open]);
+
+  if (onOwnPage) return null;
 
   return (
     <>

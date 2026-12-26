@@ -52,6 +52,9 @@ export interface Product {
   stock_quantity: number;
   is_weighted: boolean;
   quantity_precision: number;
+  min_stock_level: number;
+  hsn_code: string | null;
+  category_id: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -67,6 +70,9 @@ export interface CreateProductRequest {
   stock_quantity?: number;
   is_weighted?: boolean;
   quantity_precision?: number;
+  min_stock_level?: number;
+  hsn_code?: string;
+  category_id?: string;
 }
 
 export interface UpdateProductRequest {
@@ -79,6 +85,9 @@ export interface UpdateProductRequest {
   is_active?: boolean;
   is_weighted?: boolean;
   quantity_precision?: number;
+  min_stock_level?: number;
+  hsn_code?: string;
+  category_id?: string;
 }
 
 /* ─── Sales / Billing ─── */
@@ -96,6 +105,8 @@ export interface Sale {
   discount_amount: number;
   grand_total: number;
   payment_method?: string | null;
+  payment_status: string;
+  return_status: string;
   created_at: string;
 }
 
@@ -390,6 +401,17 @@ export interface ProfitReportRow {
   net_profit: number;
 }
 
+export interface GstReportRow {
+  gst_rate: number;
+  hsn_code: string;
+  quantity: number;
+  taxable_value: number;
+  cgst: number;
+  sgst: number;
+  total_tax: number;
+  invoice_value: number;
+}
+
 /* ─── Audit ─── */
 
 export interface AuditLog {
@@ -565,6 +587,7 @@ export interface ExpectedBreakdown {
   cash_refunds: number;
   cash_expenses: number;
   cash_supplier_payments: number;
+  cash_collections: number;
   net_cash_movements: number;
   expected_cash: number;
   counted_cash: number;

@@ -120,7 +120,7 @@ export const TaxConfigPage: React.FC = () => {
                 <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 4 }}>CESS %</div>
                 <input className="input-field tnum" style={{ width: '100%' }} inputMode="decimal" value={form.cess_rate} onChange={e => setForm(f => ({ ...f, cess_rate: e.target.value }))} />
               </div>
-              <div style={{ gridColumn: '1 / -1', background: 'var(--bg-secondary)', borderRadius: 8, padding: 10, fontSize: '0.85rem' }}>
+              <div style={{ gridColumn: '1 / -1', background: 'var(--bg-surface-hover)', borderRadius: 8, padding: 10, fontSize: '0.85rem' }}>
                 Intra-state: CGST + SGST = <strong>{(parseFloat(form.cgst_rate) || 0) + (parseFloat(form.sgst_rate) || 0)}%</strong>
                 &nbsp;&nbsp;|&nbsp;&nbsp;
                 Inter-state: IGST = <strong>{parseFloat(form.igst_rate) || 0}%</strong>

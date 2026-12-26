@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { apiClient } from '../api/client';
+import { live } from '../api/live';
 import type { LoginRequest, TokenResponse } from '../api/types';
 
 interface User {
@@ -48,6 +49,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     checkAuth();
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    live.start();
+    return () => live.stop();
+  }, [user]);
+
   const login = async (credentials: LoginRequest) => {
     const response = await apiClient.post<TokenResponse>('/auth/login', credentials) as any;
     if (response.access_token) {
@@ -61,7 +68,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
-    apiClient.post('/auth/logout').catch(console.error);
+    // Ends the session on the server too, so a copied token stops working.
+    apiClient.post('/auth/logout', { refresh_token: localStorage.getItem('refresh_token') }).catch(console.error);
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     setUser(null);

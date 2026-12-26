@@ -6,6 +6,15 @@ import { Badge, ErrorBanner, Modal, PageHeader, formatDateTime, formatMoney } fr
 import { Download } from 'lucide-react';
 import { downloadCsv } from '../utils/csv';
 
+const SaleStatus: React.FC<{ sale: Sale }> = ({ sale }) => {
+  if (sale.payment_status === 'REFUNDED') return <Badge label="CANCELLED" />;
+  if (sale.return_status === 'FULL') return <Badge label="RETURNED" />;
+  if (sale.return_status === 'PARTIAL') return <Badge label="PART_RETURNED" />;
+  if (sale.payment_status === 'CREDIT') return <Badge label="ON_CREDIT" />;
+  if (sale.payment_status === 'PARTIAL') return <Badge label="PART_PAID" />;
+  return <Badge label="PAID" />;
+};
+
 export const SalesPage: React.FC = () => {
   const { data: sales, isLoading, error } = useApi<Sale[]>('/sales');
   const [banner, setBanner] = useState('');
@@ -36,7 +45,7 @@ export const SalesPage: React.FC = () => {
     <div className="animate-fade-in" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader
         title="Sales"
-        subtitle={`${sales?.length ?? 0} bills recorded`}
+        subtitle={`Latest ${sales?.length ?? 0} bills. Click one to see its items and payments.`}
         actions={
           <button
             className="btn btn-secondary"
@@ -48,6 +57,8 @@ export const SalesPage: React.FC = () => {
               { header: 'Discount', value: (s) => s.discount_amount },
               { header: 'Tax', value: (s) => s.tax_amount },
               { header: 'Grand Total', value: (s) => s.grand_total },
+              { header: 'Payment Status', value: (s) => s.payment_status },
+              { header: 'Return Status', value: (s) => s.return_status },
             ])}
           >
             <Download size={15} style={{ marginRight: 6 }} />
@@ -70,9 +81,10 @@ export const SalesPage: React.FC = () => {
                   <th>Bill No</th>
                   <th>Customer</th>
                   <th>Subtotal</th>
-                  <th>Tax</th>
+                  <th>GST included</th>
                   <th>Discount</th>
                   <th>Grand Total</th>
+                  <th>Status</th>
                   <th>Date</th>
                 </tr>
               </thead>
@@ -85,12 +97,13 @@ export const SalesPage: React.FC = () => {
                     <td>{formatMoney(s.tax_amount)}</td>
                     <td>{formatMoney(s.discount_amount)}</td>
                     <td style={{ fontWeight: 600 }}>{formatMoney(s.grand_total)}</td>
+                    <td><SaleStatus sale={s} /></td>
                     <td style={{ color: 'var(--text-secondary)' }}>{formatDateTime(s.created_at)}</td>
                   </tr>
                 ))}
                 {!isLoading && (sales ?? []).length === 0 && (
                   <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-6)' }}>
+                    <td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 'var(--space-6)' }}>
                       No sales recorded yet
                     </td>
                   </tr>
@@ -107,7 +120,7 @@ export const SalesPage: React.FC = () => {
             <div><span style={{ color: 'var(--text-secondary)' }}>Customer:</span> {detail.sale.customer_name ?? 'Walk-in'}</div>
             <div><span style={{ color: 'var(--text-secondary)' }}>Date:</span> {formatDateTime(detail.sale.created_at)}</div>
             <div><span style={{ color: 'var(--text-secondary)' }}>Subtotal:</span> {formatMoney(detail.sale.subtotal)}</div>
-            <div><span style={{ color: 'var(--text-secondary)' }}>Tax:</span> {formatMoney(detail.sale.tax_amount)}</div>
+            <div><span style={{ color: 'var(--text-secondary)' }}>GST included:</span> {formatMoney(detail.sale.tax_amount)}</div>
             <div><span style={{ color: 'var(--text-secondary)' }}>Discount:</span> {formatMoney(detail.sale.discount_amount)}</div>
             <div><span style={{ color: 'var(--text-secondary)' }}>Grand Total:</span> <strong>{formatMoney(detail.sale.grand_total)}</strong></div>
           </div>

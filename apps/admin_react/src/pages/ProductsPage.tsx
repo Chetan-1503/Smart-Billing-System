@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
-import type { Product, CreateProductRequest, UpdateProductRequest, ProductHistory } from '../api/types';
+import type { Category, Product, CreateProductRequest, UpdateProductRequest, ProductHistory } from '../api/types';
 import { Badge, ErrorBanner, Modal, PageHeader, formatMoney } from '../components/ui';
 import { Plus, Pencil, History, Download } from 'lucide-react';
 import { downloadCsv } from '../utils/csv';
@@ -16,6 +16,10 @@ interface ProductFormState {
   selling_price: string;
   gst_rate: string;
   stock_quantity: string;
+  min_stock_level: string;
+  hsn_code: string;
+  category_id: string;
+  is_weighted: boolean;
 }
 
 const EMPTY_FORM: ProductFormState = {
@@ -27,12 +31,17 @@ const EMPTY_FORM: ProductFormState = {
   selling_price: '',
   gst_rate: '5',
   stock_quantity: '0',
+  min_stock_level: '5',
+  hsn_code: '',
+  category_id: '',
+  is_weighted: false,
 };
 
 const numOrNull = (v: string): number | undefined => (v.trim() === '' ? undefined : Number(v));
 
 export const ProductsPage: React.FC = () => {
   const { data: products, isLoading, error, refetch } = useApi<Product[]>('/products');
+  const { data: categories } = useApi<Category[]>('/categories');
   const [banner, setBanner] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<Product | null>(null);
@@ -74,17 +83,28 @@ export const ProductsPage: React.FC = () => {
       selling_price: String(p.selling_price),
       gst_rate: String(p.gst_rate),
       stock_quantity: String(p.stock_quantity),
+      min_stock_level: String(p.min_stock_level),
+      hsn_code: p.hsn_code ?? '',
+      category_id: p.category_id ?? '',
+      is_weighted: p.is_weighted,
     });
     setEditing(p);
   };
 
-  const setField = (field: keyof ProductFormState) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const setField = (field: Exclude<keyof ProductFormState, 'is_weighted'>) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [field]: e.target.value }));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setBanner('');
+    const details = {
+      min_stock_level: numOrNull(form.min_stock_level),
+      hsn_code: form.hsn_code.trim() || undefined,
+      category_id: form.category_id || undefined,
+      is_weighted: form.is_weighted,
+      quantity_precision: form.is_weighted ? 3 : 0,
+    };
     try {
       if (editing) {
         const body: UpdateProductRequest = {
@@ -94,6 +114,7 @@ export const ProductsPage: React.FC = () => {
           cost_price: numOrNull(form.cost_price),
           selling_price: numOrNull(form.selling_price),
           gst_rate: numOrNull(form.gst_rate),
+          ...details,
         };
         await apiClient.put(`/products/${editing.id}`, body);
       } else {
@@ -106,6 +127,7 @@ export const ProductsPage: React.FC = () => {
           selling_price: numOrNull(form.selling_price),
           gst_rate: numOrNull(form.gst_rate),
           stock_quantity: numOrNull(form.stock_quantity),
+          ...details,
         };
         await apiClient.post('/products', body);
       }
@@ -263,6 +285,25 @@ export const ProductsPage: React.FC = () => {
                 <label className="input-label">GST Rate (%)</label>
                 <input className="input-field" type="number" step="0.01" min="0" max="100" value={form.gst_rate} onChange={setField('gst_rate')} />
               </div>
+              <div className="input-group">
+                <label className="input-label">HSN Code</label>
+                <input className="input-field" value={form.hsn_code} onChange={setField('hsn_code')} />
+              </div>
+              <div className="input-group">
+                <label className="input-label">Low-stock Alert At</label>
+                <input className="input-field" type="number" min="0" value={form.min_stock_level} onChange={setField('min_stock_level')} />
+              </div>
+              <div className="input-group">
+                <label className="input-label">Category</label>
+                <select className="input-field" value={form.category_id} onChange={setField('category_id')}>
+                  <option value="">None</option>
+                  {(categories ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </div>
+              <label className="check-row">
+                <input type="checkbox" checked={form.is_weighted} onChange={(e) => setForm((f) => ({ ...f, is_weighted: e.target.checked }))} />
+                Sold by weight (allows 0.350)
+              </label>
             </div>
             <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
               {saving ? 'Saving…' : editing ? 'Save Changes' : 'Create Product'}
@@ -305,7 +346,7 @@ export const ProductsPage: React.FC = () => {
                           <td style={{
                             textAlign: 'right',
                             fontWeight: 600,
-                            color: l.quantity_change > 0 ? 'var(--success)' : l.quantity_change < 0 ? 'var(--danger)' : undefined,
+                            color: l.quantity_change > 0 ? 'var(--status-success)' : l.quantity_change < 0 ? 'var(--status-error)' : undefined,
                           }}>
                             {l.quantity_change > 0 ? '+' : ''}{l.quantity_change}
                           </td>

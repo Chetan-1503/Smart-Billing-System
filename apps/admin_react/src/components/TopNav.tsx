@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle, BarChart3, Bell, Bot, ChevronDown, ChevronLeft, Database,
@@ -7,11 +7,16 @@ import {
 import { useApi } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import { API_BASE_URL } from '../api/client';
+import { live } from '../api/live';
 import type { InventoryReportRow } from '../api/types';
 
 const CORE_LINKS = [
   { to: '/', label: 'Dashboard' },
+  { to: '/pos', label: 'POS' },
+  { to: '/sales', label: 'Sales' },
+];
+
+const CASHIER_LINKS = [
   { to: '/pos', label: 'POS' },
   { to: '/sales', label: 'Sales' },
 ];
@@ -38,6 +43,7 @@ const OPERATION_LINKS = [
 const REPORT_LINKS = [
   { to: '/insights', label: 'Insights' },
   { to: '/pl', label: 'Profit & Loss' },
+  { to: '/gst', label: 'GST Report' },
   { to: '/inventory-ledger', label: 'Movement Ledger' },
   { to: '/batches', label: 'Batch Tracker' },
   { to: '/sync-diagnostics', label: 'Sync Diagnostics' },
@@ -50,18 +56,13 @@ export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
-  const [online, setOnline] = useState(true);
+  const online = useSyncExternalStore(live.subscribeStatus, live.isConnected);
   const navRef = useRef<HTMLElement>(null);
   const alertsRef = useRef<HTMLDivElement>(null);
   const userRef = useRef<HTMLDivElement>(null);
   const isAdmin = user?.role === 'OWNER' || user?.role === 'ADMIN';
-  const { data: inventoryData } = useApi<InventoryReportRow[]>('/reports/inventory');
-
-  useEffect(() => {
-    fetch(`${API_BASE_URL}/health`)
-      .then((response) => setOnline(response.ok))
-      .catch(() => setOnline(false));
-  }, []);
+  const isCashier = user?.role === 'CASHIER';
+  const { data: inventoryData } = useApi<InventoryReportRow[]>(isCashier ? null : '/reports/inventory');
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
@@ -84,20 +85,24 @@ export const TopNav: React.FC<{ onOpenPalette: () => void }> = ({ onOpenPalette 
       </NavLink>
 
       <nav ref={navRef} className="classic-nav-links">
-        {CORE_LINKS.map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} className={linkClass}>{item.label}</NavLink>)}
-        <NavDropdown label="Products" icon={Package} items={PRODUCT_LINKS} open={openMenu === 'products'} onToggle={() => setOpenMenu(openMenu === 'products' ? null : 'products')} onNavigate={() => setOpenMenu(null)} />
-        <NavDropdown label="Operations" icon={Layers} items={OPERATION_LINKS} open={openMenu === 'operations'} onToggle={() => setOpenMenu(openMenu === 'operations' ? null : 'operations')} onNavigate={() => setOpenMenu(null)} />
-        <NavDropdown label="Reports" icon={BarChart3} items={REPORT_LINKS} open={openMenu === 'reports'} onToggle={() => setOpenMenu(openMenu === 'reports' ? null : 'reports')} onNavigate={() => setOpenMenu(null)} />
-        <NavLink to="/ai-assistant" className={linkClass} title="AI Assistant (Ctrl+A)"><Bot size={14} /> AI</NavLink>
+        {(isCashier ? CASHIER_LINKS : CORE_LINKS).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} className={linkClass}>{item.label}</NavLink>)}
+        {!isCashier && <>
+          <NavDropdown label="Products" icon={Package} items={PRODUCT_LINKS} open={openMenu === 'products'} onToggle={() => setOpenMenu(openMenu === 'products' ? null : 'products')} onNavigate={() => setOpenMenu(null)} />
+          <NavDropdown label="Operations" icon={Layers} items={OPERATION_LINKS} open={openMenu === 'operations'} onToggle={() => setOpenMenu(openMenu === 'operations' ? null : 'operations')} onNavigate={() => setOpenMenu(null)} />
+          <NavDropdown label="Reports" icon={BarChart3} items={REPORT_LINKS} open={openMenu === 'reports'} onToggle={() => setOpenMenu(openMenu === 'reports' ? null : 'reports')} onNavigate={() => setOpenMenu(null)} />
+          <NavLink to="/ai-assistant" className={linkClass} title="AI Assistant (Ctrl+A)"><Bot size={14} /> AI</NavLink>
+        </>}
       </nav>
 
       <div className="classic-nav-actions">
         <button className="nav-search-btn" onClick={onOpenPalette} title="Search (Ctrl+K)"><Search size={16} /><span>Search</span></button>
-        <span className={online ? 'connection online' : 'connection offline'}><i /> {online ? 'Online' : 'Offline'}</span>
-        <div ref={alertsRef} className="popover-anchor">
-          <button className="icon-btn" onClick={() => setAlertsOpen((open) => !open)} title="Stock alerts"><Bell size={18} /><BellBadge data={inventoryData} /></button>
-          {alertsOpen && <div className="classic-popover alerts-popover"><BellContent data={inventoryData} onNavigate={() => setAlertsOpen(false)} /></div>}
-        </div>
+        <span className={`connection ${online ? 'online' : 'offline'}`} title={online ? 'Updates arrive as they happen' : 'Reconnecting to the server'}><i /> {online ? 'Live' : 'Offline'}</span>
+        {!isCashier && (
+          <div ref={alertsRef} className="popover-anchor">
+            <button className="icon-btn" onClick={() => setAlertsOpen((open) => !open)} title="Stock alerts"><Bell size={18} /><BellBadge data={inventoryData} /></button>
+            {alertsOpen && <div className="classic-popover alerts-popover"><BellContent data={inventoryData} onNavigate={() => setAlertsOpen(false)} /></div>}
+          </div>
+        )}
         <button className="icon-btn" onClick={toggleMode} title="Toggle theme">{mode === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
         <button className="icon-btn" onClick={() => navigate('/settings')} title="Settings"><Settings size={18} /></button>
         <div ref={userRef} className="popover-anchor">

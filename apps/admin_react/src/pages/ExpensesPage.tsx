@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, Wallet, Download } from 'lucide-react';
+import { Plus, Trash2, Download } from 'lucide-react';
 import { downloadCsv } from '../utils/csv';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
@@ -127,23 +127,22 @@ export const ExpensesPage: React.FC = () => {
         }
       />
 
-      <div className="stats-grid">
-        <div className="stat-card glass-panel">
-          <div className="stat-icon" style={{ background: 'var(--accent-gradient)' }}><Wallet size={22} /></div>
+      <div className="stat-grid">
+        <div className="stat-card">
           <div>
-            <div className="stat-label">Total ({new Date(from).toLocaleString(undefined, { month: 'long' })})</div>
+            <div className="stat-label">Total in this period</div>
             <div className="stat-value">{formatMoney(monthTotal)}</div>
           </div>
         </div>
-        <div className="stat-card glass-panel">
+        <div className="stat-card">
           <div>
             <div className="stat-label">Top category</div>
-            <div className="stat-value" style={{ fontSize: '1.1rem' }}>{topCategory?.category ?? '—'}</div>
+            <div className="stat-value">{topCategory?.category ?? '—'}</div>
           </div>
         </div>
-        <div className="stat-card glass-panel">
+        <div className="stat-card">
           <div>
-            <div className="stat-label">Filtered total</div>
+            <div className="stat-label">{category ? `${category} only` : 'All categories'}</div>
             <div className="stat-value">{formatMoney(filteredTotal)}</div>
           </div>
         </div>

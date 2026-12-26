@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { TopNav } from './TopNav';
 import { CommandPalette } from './CommandPalette';
 import { AIAssistantFloating } from './AIAssistantFloating';
 
 export const Layout: React.FC = () => {
+  const { user } = useAuth();
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
@@ -21,11 +23,11 @@ export const Layout: React.FC = () => {
   return (
     <div style={{ minHeight: '100vh', backgroundColor: 'var(--bg-base)' }}>
       <TopNav onOpenPalette={() => setPaletteOpen(true)} />
-      <main style={{ padding: '72px 16px 16px' }}>
+      <main className="app-main">
         <Outlet />
       </main>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <AIAssistantFloating />
+      {user?.role !== 'CASHIER' && <AIAssistantFloating />}
     </div>
   );
 };

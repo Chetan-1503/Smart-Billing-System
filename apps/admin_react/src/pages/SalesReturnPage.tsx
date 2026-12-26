@@ -43,7 +43,9 @@ export const SalesReturnPage: React.FC = () => {
     setSelectedItems(prev => prev.map(s => s.item.id === itemId ? { ...s, qty } : s));
   };
 
-  const refundTotal = selectedItems.reduce((sum, s) => sum + (parseInt(s.qty) || 0) * s.item.unit_price, 0);
+  // Estimate only: the server works out the refund from what was actually paid.
+  const refundFor = (item: SaleItem, qty: string) => (Number(qty) || 0) * (item.line_total / item.quantity);
+  const refundTotal = selectedItems.reduce((sum, s) => sum + refundFor(s.item, s.qty), 0);
 
   const processReturn = async () => {
     if (!foundSale || selectedItems.length === 0) return;
@@ -55,10 +57,8 @@ export const SalesReturnPage: React.FC = () => {
         refund_method: refundMethod,
         reason: reason || null,
         items: selectedItems.map(s => ({
-          product_id: s.item.id,
-          quantity: parseInt(s.qty) || 0,
-          unit_price: s.item.unit_price,
-          reason: null,
+          sale_item_id: s.item.id,
+          quantity: Number(s.qty) || 0,
         })),
       });
       const resp = (res as unknown as { data: { return_record: ReturnRecord } }).data;
@@ -121,7 +121,7 @@ export const SalesReturnPage: React.FC = () => {
           <div className="glass-panel" style={{ padding: 14, marginBottom: 16 }}>
             <div style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-muted)', marginBottom: 10 }}>SELECT ITEMS TO RETURN</div>
             <table className="data-table">
-              <thead><tr><th style={{ width: 40 }}></th><th>Item</th><th>Qty Sold</th><th>Rate</th><th>Return Qty</th><th>Refund</th></tr></thead>
+              <thead><tr><th style={{ width: 40 }}></th><th>Item</th><th>Qty Sold</th><th>Paid / unit</th><th>Return Qty</th><th>Refund</th></tr></thead>
               <tbody>
                 {saleItems.map(item => {
                   const selected = selectedItems.find(s => s.item.id === item.id);
@@ -130,14 +130,14 @@ export const SalesReturnPage: React.FC = () => {
                       <td><input type="checkbox" checked={!!selected} onChange={() => toggleItem(item)} style={{ width: 16, height: 16, accentColor: 'var(--accent-primary)' }} /></td>
                       <td style={{ fontWeight: 600 }}>{item.product_name}</td>
                       <td className="tnum">{item.quantity}</td>
-                      <td className="tnum">{formatMoney(item.unit_price)}</td>
+                      <td className="tnum">{formatMoney(item.line_total / item.quantity)}</td>
                       <td>
                         {selected && (
-                          <input className="input-field tnum" style={{ width: 70, padding: '4px 8px' }} inputMode="numeric" value={selected.qty} onChange={e => updateQty(item.id, e.target.value)} />
+                          <input className="input-field tnum" style={{ width: 70, padding: '4px 8px' }} inputMode="decimal" value={selected.qty} onChange={e => updateQty(item.id, e.target.value)} />
                         )}
                       </td>
                       <td className="tnum" style={{ fontWeight: 600 }}>
-                        {selected ? formatMoney((parseInt(selected.qty) || 0) * item.unit_price) : '—'}
+                        {selected ? formatMoney(refundFor(item, selected.qty)) : '—'}
                       </td>
                     </tr>
                   );

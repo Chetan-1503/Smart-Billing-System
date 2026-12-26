@@ -18,6 +18,7 @@ const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default:
 const AuditPage = lazy(() => import('./pages/AuditPage').then((m) => ({ default: m.AuditPage })));
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 const PLPage = lazy(() => import('./pages/PLPage').then((m) => ({ default: m.PLPage })));
+const GstReportPage = lazy(() => import('./pages/GstReportPage').then((m) => ({ default: m.GstReportPage })));
 const BackupsPage = lazy(() => import('./pages/BackupsPage').then((m) => ({ default: m.BackupsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const RegistersPage = lazy(() => import('./pages/RegistersPage').then((m) => ({ default: m.RegistersPage })));
@@ -57,6 +58,12 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode, requireAdmin?: boole
   return <>{children}</>;
 };
 
+/** Cashiers work at the till; the figures are for the office. */
+const HomePage: React.FC = () => {
+  const { user } = useAuth();
+  return user?.role === 'CASHIER' ? <Navigate to="/pos" replace /> : <DashboardPage />;
+};
+
 const AppRoutes = () => {
   return (
     <Suspense fallback={<RouteFallback />}>
@@ -64,7 +71,7 @@ const AppRoutes = () => {
         <Route path="/login" element={<LoginPage />} />
         
         <Route path="/" element={<ProtectedRoute><Layout /></ProtectedRoute>}>
-          <Route index element={<DashboardPage />} />
+          <Route index element={<HomePage />} />
           <Route path="pos" element={<PosPage />} />
           <Route path="sales" element={<SalesPage />} />
           <Route path="products" element={<ProductsPage />} />
@@ -75,6 +82,7 @@ const AppRoutes = () => {
           <Route path="audit" element={<AuditPage />} />
           <Route path="insights" element={<InsightsPage />} />
           <Route path="pl" element={<PLPage />} />
+          <Route path="gst" element={<GstReportPage />} />
           <Route path="categories" element={<CategoriesPage />} />
           <Route path="brands" element={<BrandsPage />} />
           <Route path="units" element={<UnitsPage />} />

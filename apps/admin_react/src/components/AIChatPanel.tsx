@@ -82,7 +82,7 @@ export const AIChatPanel: React.FC<{ embedded?: boolean; onRequestClose?: () => 
                 )}
                 <div style={{
                   maxWidth: '75%', padding: '10px 14px', borderRadius: 12,
-                  background: msg.role === 'user' ? 'var(--accent-primary)' : 'var(--bg-secondary)',
+                  background: msg.role === 'user' ? 'var(--accent-primary)' : 'var(--bg-surface-hover)',
                   color: msg.role === 'user' ? '#fff' : 'var(--text-primary)',
                   fontSize: '0.9rem', lineHeight: 1.5, whiteSpace: 'pre-wrap',
                 }}>
@@ -97,7 +97,7 @@ export const AIChatPanel: React.FC<{ embedded?: boolean; onRequestClose?: () => 
                   })}
                 </div>
                 {msg.role === 'user' && (
-                  <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--bg-surface-hover)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     <User size={16} />
                   </div>
                 )}
@@ -126,7 +126,7 @@ export const AIChatPanel: React.FC<{ embedded?: boolean; onRequestClose?: () => 
               <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--accent-gradient)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Bot size={16} />
               </div>
-              <div style={{ padding: '12px 16px', borderRadius: 12, background: 'var(--bg-secondary)' }}>
+              <div style={{ padding: '12px 16px', borderRadius: 12, background: 'var(--bg-surface-hover)' }}>
                 <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} />
               </div>
             </div>

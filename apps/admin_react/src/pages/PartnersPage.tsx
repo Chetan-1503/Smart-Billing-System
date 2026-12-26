@@ -302,6 +302,7 @@ const CustomersTab: React.FC = () => {
 
   const [payTarget, setPayTarget] = useState<CustomerRow | null>(null);
   const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState('CASH');
   const [adjustTarget, setAdjustTarget] = useState<CustomerRow | null>(null);
   const [adjustAmount, setAdjustAmount] = useState('');
   const [adjustNote, setAdjustNote] = useState('');
@@ -322,7 +323,11 @@ const CustomersTab: React.FC = () => {
     setSaving(true);
     setBanner('');
     try {
-      await apiClient.post(`/customers/${payTarget.id}/payments`, { amount, notes: `Payment via admin` });
+      await apiClient.post(`/customers/${payTarget.id}/payments`, {
+        amount,
+        payment_method: payMethod,
+        notes: 'Received at the office',
+      });
       setPayTarget(null);
       await refetch();
     } catch (err) {
@@ -465,6 +470,12 @@ const CustomersTab: React.FC = () => {
               <label className="input-label">Amount Received (₹) *</label>
               <input className="input-field" type="number" min="0.01" step="0.01" value={payAmount}
                 onChange={(e) => setPayAmount(e.target.value)} required />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Payment Method</label>
+              <select className="input-field" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+                {['CASH', 'UPI', 'CARD', 'BANK_TRANSFER', 'CHEQUE'].map((m) => <option key={m} value={m}>{m.replace('_', ' ')}</option>)}
+              </select>
             </div>
             <button className="btn btn-primary" type="submit" disabled={saving} style={{ width: '100%' }}>
               {saving ? 'Recording…' : 'Record Payment'}

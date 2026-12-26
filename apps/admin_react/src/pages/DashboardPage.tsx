@@ -8,7 +8,7 @@ import { useApi } from '../hooks/useApi';
 import type { DailySalesRow, InventoryReportRow, ProfitReportRow, Sale } from '../api/types';
 import { formatMoney } from '../components/ui';
 import {
-  DollarSign, ShoppingBag, AlertTriangle, TrendingUp, TrendingDown, Eye,
+  IndianRupee, ShoppingBag, AlertTriangle, TrendingUp, Eye,
 } from 'lucide-react';
 
 const KpiCard: React.FC<{
@@ -16,9 +16,8 @@ const KpiCard: React.FC<{
   value: string;
   sub?: string;
   icon: React.ElementType;
-  trend?: { value: number; label: string };
   tone?: 'default' | 'warning';
-}> = ({ title, value, sub, icon: Icon, trend, tone = 'default' }) => (
+}> = ({ title, value, sub, icon: Icon, tone = 'default' }) => (
   <div style={{
     backgroundColor: 'var(--bg-surface)',
     border: '1px solid var(--border-light)',
@@ -37,25 +36,13 @@ const KpiCard: React.FC<{
       {value}
     </div>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 18 }}>
-      {trend && (
-        <span style={{
-          display: 'inline-flex', alignItems: 'center', gap: 3,
-          fontSize: '0.7rem', fontWeight: 700,
-          color: trend.value >= 0 ? 'var(--status-success)' : 'var(--status-error)',
-          background: trend.value >= 0 ? 'rgba(22,163,74,0.1)' : 'rgba(220,38,38,0.08)',
-          padding: '2px 7px', borderRadius: 999,
-        }}>
-          {trend.value >= 0 ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
-          {trend.label}
-        </span>
-      )}
       {sub && <span className="tnum" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{sub}</span>}
     </div>
   </div>
 );
 
 const SOURCE_BADGES: Record<string, { label: string; bg: string; fg: string }> = {
-  CASH: { label: 'Counter · Cash', bg: 'rgba(22,163,74,0.1)', fg: 'var(--accent-primary)' },
+  CASH: { label: 'Cash', bg: 'rgba(22,163,74,0.1)', fg: 'var(--accent-primary)' },
   UPI: { label: 'UPI', bg: 'rgba(37,99,235,0.1)', fg: 'var(--blue-primary)' },
   CARD: { label: 'Card', bg: 'rgba(37,99,235,0.1)', fg: 'var(--blue-primary)' },
   CREDIT: { label: 'Khata', bg: 'rgba(217,119,6,0.12)', fg: 'var(--khata)' },
@@ -78,6 +65,15 @@ const compactMoney = (v: number): string =>
   : Math.abs(v) >= 1000 ? `₹${(v / 1000).toFixed(1)}k`
   : `₹${v}`;
 
+/** The shop's calendar day. `toISOString` is UTC, which is still yesterday until 05:30 in India. */
+const localDate = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+const monthName = (period: string): string => {
+  const [year, month] = period.split('-').map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString('en-IN', { month: 'long' }).toUpperCase();
+};
+
 export const DashboardPage: React.FC = () => {
   const { data: salesData, isLoading: salesLoading } = useApi<DailySalesRow[]>('/reports/sales?limit=14');
   const { data: profitData, isLoading: profitLoading } = useApi<ProfitReportRow[]>('/reports/profit?limit=6');
@@ -90,25 +86,21 @@ export const DashboardPage: React.FC = () => {
   const { todayStr, ydayStr } = useMemo(() => {
     const now = new Date();
     return {
-      todayStr: now.toISOString().slice(0, 10),
-      ydayStr: new Date(now.getTime() - 86400000).toISOString().slice(0, 10),
+      todayStr: localDate(now),
+      ydayStr: localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)),
     };
   }, []);
   const todayRow = salesData?.find((d) => String(d.sale_date).startsWith(todayStr));
   const ydayRow = salesData?.find((d) => String(d.sale_date).startsWith(ydayStr));
   const todaySales = todayRow?.total_revenue ?? 0;
 
-  let salesTrend: { value: number; label: string } | undefined;
-  if (todayRow && ydayRow && ydayRow.total_revenue > 0) {
-    const pct = ((todaySales - ydayRow.total_revenue) / ydayRow.total_revenue) * 100;
-    salesTrend = { value: pct, label: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}% vs yesterday` };
-  }
-
   const lowStock = (inventoryRows ?? [])
     .filter((r) => r.stock_status !== 'IN_STOCK')
     .sort((a, b) => a.stock_quantity - b.stock_quantity);
 
-  const monthNet = profitData?.[profitData.length - 1]?.net_profit ?? profitData?.[0]?.net_profit ?? 0;
+  // Newest month first.
+  const month = profitData?.[0];
+  const margin = month && month.net_revenue > 0 ? (month.net_profit / month.net_revenue) * 100 : null;
 
   // Live orders queue
   const queue = useMemo(() => {
@@ -154,9 +146,8 @@ export const DashboardPage: React.FC = () => {
         <KpiCard
           title="TODAY'S SALES"
           value={formatMoney(todaySales)}
-          icon={DollarSign}
-          trend={salesTrend}
-          sub={todayRow ? `${todayRow.total_bills} orders` : 'No bills yet today'}
+          icon={IndianRupee}
+          sub={`${todayRow ? `${todayRow.total_bills} bills` : 'No bills yet'} · yesterday ${formatMoney(ydayRow?.total_revenue ?? 0)}`}
         />
         <KpiCard
           title="AVG BILL VALUE"
@@ -172,13 +163,62 @@ export const DashboardPage: React.FC = () => {
           sub={`${lowStock.filter((r) => r.stock_quantity <= 0).length} out of stock`}
         />
         <KpiCard
-          title="NET PROFIT (LATEST MONTH)"
-          value={formatMoney(monthNet)}
+          title={month ? `NET PROFIT, ${monthName(month.period)}` : 'NET PROFIT'}
+          value={formatMoney(month?.net_profit ?? 0)}
           icon={TrendingUp}
+          sub={margin === null ? 'after expenses' : `${margin.toFixed(1)}% margin after expenses`}
         />
       </div>
 
-      {/* Live Orders Queue — full width */}
+      {/* Charts */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(400px, 100%), 1fr))', gap: 16 }}>
+        <Panel title="Revenue, last 14 sales days">
+          {salesLoading ? (
+            <Loading />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={chartSalesData}>
+                <defs>
+                  <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="var(--accent-primary)" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="var(--accent-primary)" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-medium)" vertical={false} />
+                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} />
+                <YAxis stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} tickFormatter={compactMoney} />
+                <Tooltip formatter={(v) => formatMoney(Number(v))} contentStyle={tooltipStyle} itemStyle={{ color: 'var(--accent-primary)' }} />
+                <Area type="monotone" dataKey="revenue" name="Revenue" stroke="var(--accent-primary)" strokeWidth={2} fillOpacity={1} fill="url(#colorRevenue)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          )}
+        </Panel>
+
+        <Panel title="Net profit by month">
+          {profitLoading ? (
+            <Loading />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartProfitData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-medium)" vertical={false} />
+                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} />
+                <YAxis stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} tickFormatter={compactMoney} />
+                <Tooltip
+                  formatter={(v) => formatMoney(Number(v))}
+                  labelFormatter={(label, payload) =>
+                    (payload?.[0]?.payload as { full?: string } | undefined)?.full ?? String(label)
+                  }
+                  contentStyle={tooltipStyle}
+                  cursor={{ fill: 'var(--bg-base)' }}
+                />
+                <Bar dataKey="profit" name="Net Profit" fill="var(--accent-secondary)" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </Panel>
+      </div>
+
+      {/* Latest bills — full width */}
       <div style={{
         backgroundColor: 'var(--bg-surface)',
         border: '1px solid var(--border-light)',
@@ -190,7 +230,7 @@ export const DashboardPage: React.FC = () => {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '12px 16px', borderBottom: '1px solid var(--border-light)',
         }}>
-          <h3 style={{ fontWeight: 700, fontSize: '0.95rem', margin: 0 }}>Live Orders Queue</h3>
+          <h3 style={{ fontWeight: 700, fontSize: '0.95rem', margin: 0 }}>Latest bills</h3>
           <Link to="/sales" style={{ fontSize: '0.78rem', color: 'var(--accent-primary)', textDecoration: 'none', fontWeight: 600 }}>
             View all →
           </Link>
@@ -209,7 +249,7 @@ export const DashboardPage: React.FC = () => {
                 color: t === tab ? 'var(--accent-primary)' : 'var(--text-secondary)',
               }}
             >
-              {t === 'ALL' ? 'All Bills' : SOURCE_BADGES[t].label.replace('Counter · ', '')}
+              {t === 'ALL' ? 'All Bills' : SOURCE_BADGES[t].label}
             </button>
           ))}
         </div>
@@ -218,7 +258,7 @@ export const DashboardPage: React.FC = () => {
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.83rem' }}>
             <thead>
               <tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
-                {['Order ID', 'Customer', 'Time', 'Amount', 'Source', ''].map((h, i) => (
+                {['Bill no.', 'Customer', 'Time', 'Amount', 'Payment', ''].map((h, i) => (
                   <th key={i} style={{ padding: '8px 10px', fontWeight: 600, fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                     {h}
                   </th>
@@ -239,7 +279,7 @@ export const DashboardPage: React.FC = () => {
                   <tr key={s.id} style={{ borderTop: '1px solid var(--border-light)' }}>
                     <td style={{ padding: '9px 10px' }}>
                       <span style={{ fontFamily: 'monospace', fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-                        #{s.bill_no.replace(/^SML-/, 'SM-')}
+                        {s.bill_no}
                       </span>
                     </td>
                     <td style={{ padding: '9px 10px', color: 'var(--text-secondary)' }}>
@@ -277,54 +317,6 @@ export const DashboardPage: React.FC = () => {
             </tbody>
           </table>
         </div>
-      </div>
-
-      {/* Charts */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: 16 }}>
-        <Panel title="Revenue Trend (Last Sales Days)">
-          {salesLoading ? (
-            <Loading />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartSalesData}>
-                <defs>
-                  <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--accent-primary)" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="var(--accent-primary)" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-medium)" vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} tickFormatter={compactMoney} />
-                <Tooltip formatter={(v) => formatMoney(Number(v))} contentStyle={tooltipStyle} itemStyle={{ color: 'var(--accent-primary)' }} />
-                <Area type="monotone" dataKey="revenue" name="Revenue" stroke="var(--accent-primary)" strokeWidth={2} fillOpacity={1} fill="url(#colorRevenue)" />
-              </AreaChart>
-            </ResponsiveContainer>
-          )}
-        </Panel>
-
-        <Panel title="Monthly Net Profit">
-          {profitLoading ? (
-            <Loading />
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartProfitData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-medium)" vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} />
-                <YAxis stroke="var(--text-muted)" fontSize={12} tickLine={false} axisLine={false} tickFormatter={compactMoney} />
-                <Tooltip
-                  formatter={(v) => formatMoney(Number(v))}
-                  labelFormatter={(label, payload) =>
-                    (payload?.[0]?.payload as { full?: string } | undefined)?.full ?? String(label)
-                  }
-                  contentStyle={tooltipStyle}
-                  cursor={{ fill: 'var(--bg-base)' }}
-                />
-                <Bar dataKey="profit" name="Net Profit" fill="var(--accent-secondary)" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          )}
-        </Panel>
       </div>
     </div>
   );

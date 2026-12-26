@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ShoppingBasket, X } from 'lucide-react';
 import { useApi } from '../hooks/useApi';
 import { apiClient } from '../api/client';
 import { formatMoney as money } from './ui';
-import type { Product } from '../api/types';
+import { priceLine, toPaise, toRupees } from '../utils/money';
+import type { Product, SaleResponse } from '../api/types';
 
 interface CartLine {
   product: Product;
@@ -21,16 +22,29 @@ interface HeldBill {
 const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD'] as const;
 type PayMethod = (typeof PAYMENT_METHODS)[number];
 
-const decodeJwtSub = (): string => {
+const HELD_KEY = 'smart_held_bills';
+
+/** Held bills survive a page reload; a waiting customer should not have to be scanned twice. */
+const loadHeld = (): HeldBill[] => {
   try {
-    const token = localStorage.getItem('access_token') ?? '';
-    let payload = token.split('.')[1] ?? '';
-    payload += '='.repeat((4 - (payload.length % 4)) % 4);
-    return JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))).sub ?? '';
+    return JSON.parse(localStorage.getItem(HELD_KEY) ?? '[]') as HeldBill[];
   } catch {
-    return '';
+    return [];
   }
 };
+
+const priceOf = (line: CartLine) => {
+  const gross = toPaise(line.qty * line.product.selling_price);
+  return priceLine(
+    line.qty,
+    line.product.selling_price,
+    Math.round((gross * line.discountPercent) / 100),
+    line.product.gst_rate,
+  );
+};
+
+const qtyLabel = (line: CartLine) =>
+  line.product.is_weighted ? line.qty.toFixed(3) : String(line.qty);
 
 export const ExpressPos: React.FC = () => {
   const { data: products } = useApi<Product[]>('/products');
@@ -43,7 +57,7 @@ export const ExpressPos: React.FC = () => {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState<{ bill_no: string; total: number; units: number; summary: string } | null>(null);
-  const [held, setHeld] = useState<HeldBill[]>([]);
+  const [held, setHeld] = useState<HeldBill[]>(loadHeld);
   const searchRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(0);
@@ -76,20 +90,24 @@ export const ExpressPos: React.FC = () => {
 
   const removeLine = (line: CartLine) => setCart((rows) => rows.filter((r) => r !== line));
 
-  // ── Totals (exclusive GST — same as backend & desktop POS) ───────────────
-  const lineTotal = (l: CartLine) => {
-    const gross = l.product.selling_price * l.qty;
-    return gross - gross * (l.discountPercent / 100);
-  };
-  const subtotal = cart.reduce((s, l) => s + l.product.selling_price * l.qty, 0);
-  const discount = cart.reduce((s, l) => s + l.product.selling_price * l.qty * (l.discountPercent / 100), 0);
-  const gst = cart.reduce((s, l) => s + lineTotal(l) * (l.product.gst_rate / 100), 0);
-  const total = subtotal - discount + gst;
-  const units = cart.reduce((s, l) => s + l.qty, 0);
+  // ── Totals: shelf prices include GST; tax is shown, not added ────────────
+  const priced = cart.map(priceOf);
+  const sum = (pick: (line: ReturnType<typeof priceOf>) => number) =>
+    toRupees(priced.reduce((total, line) => total + pick(line), 0));
+  const subtotal = sum((l) => l.gross);
+  const discount = sum((l) => l.discount);
+  const gst = sum((l) => l.cgst + l.sgst);
+  const total = sum((l) => l.net);
+  // A weighed item counts as one item, whatever it weighs.
+  const units = cart.reduce((count, l) => count + (l.product.is_weighted ? 1 : l.qty), 0);
 
   const tendered = amountDirty && amount.trim() !== '' ? Number(amount) : 0;
   const balance = tendered - total;
   const amountEntered = amountDirty && amount.trim() !== '' && Number(amount) > 0;
+
+  useEffect(() => {
+    localStorage.setItem(HELD_KEY, JSON.stringify(held));
+  }, [held]);
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const newBill = useCallback(() => {
@@ -139,10 +157,9 @@ export const ExpressPos: React.FC = () => {
     try {
       const now = new Date();
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-      const res = await apiClient.post('/sales', {
+      const res = await apiClient.post<SaleResponse>('/sales', {
         bill_no: `WEB-${stamp}`,
         counter_id: 'WEB-01',
-        cashier_id: decodeJwtSub(),
         customer_phone: phone.trim() || undefined,
         payment_method: method,
         items: cart.map((l) => ({
@@ -150,16 +167,14 @@ export const ExpressPos: React.FC = () => {
           product_name: l.product.name,
           quantity: l.qty,
           unit_price: l.product.selling_price,
-          discount_amount: Number((l.product.selling_price * l.qty * l.discountPercent / 100).toFixed(2)),
-          gst_rate: l.product.gst_rate,
+          discount_amount: toRupees(priceOf(l).discount),
         })),
       });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const sale = (res as any)?.data?.sale ?? (res as any)?.sale;
+      const { sale } = res.data;
       const change = tendered - total;
       setReceipt({
-        bill_no: sale?.bill_no ?? '—',
-        total: sale?.grand_total ?? total,
+        bill_no: sale.bill_no,
+        total: sale.grand_total,
         units,
         summary: `${method} ${money(Math.min(tendered, total))}${change > 0.005 ? `  •  Change ${money(change)}` : ''}`,
       });
@@ -227,7 +242,7 @@ export const ExpressPos: React.FC = () => {
             ✓
           </div>
           <h3 style={{ margin: '13px 0 2px', color: 'var(--status-success)', fontWeight: 800 }}>
-            SALE COMPLETED SUCCESSFULLY
+            SALE COMPLETED
           </h3>
           <div style={{ fontFamily: 'monospace', color: 'var(--accent-primary)', fontSize: '0.9rem' }}>
             {receipt.bill_no}
@@ -247,7 +262,7 @@ export const ExpressPos: React.FC = () => {
 
   // ── Billing workspace (mirrors the desktop POS) ──────────────────────────
   return (
-    <div className="animate-fade-in" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 380px', gap: 16, alignItems: 'start' }}>
+    <div className="animate-fade-in pos-grid">
       {/* ── Left: cart ── */}
       <div className="glass-panel" style={{ padding: 14 }}>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -255,7 +270,7 @@ export const ExpressPos: React.FC = () => {
             ref={searchRef}
             className="input-field"
             style={{ height: 44, fontSize: '1rem', flex: 1 }}
-            placeholder="Scan barcode or enter item name / code   (. = cash · .. = online)"
+            placeholder="Scan a barcode, or type an item name or code"
             value={query}
             onChange={(e) => { setQuery(e.target.value); setActive(0); }}
             onKeyDown={(e) => {
@@ -337,12 +352,29 @@ export const ExpressPos: React.FC = () => {
                   <td style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{l.product.sku}</td>
                   <td>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <button className="btn btn-secondary" style={{ padding: '1px 8px' }} onClick={() => l.qty > 1 ? patchLine(l, { qty: l.qty - 1 }) : removeLine(l)}>−</button>
-                      <span className="tnum" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>{l.qty}</span>
-                      <button className="btn btn-secondary" style={{ padding: '1px 8px' }} onClick={() => patchLine(l, { qty: l.qty + 1 })}>+</button>
+                      <button className="btn btn-secondary" aria-label={`One less ${l.product.name}`} style={{ padding: '1px 8px' }} onClick={() => l.qty > 1 ? patchLine(l, { qty: l.qty - 1 }) : removeLine(l)}>−</button>
+                      {l.product.is_weighted ? (
+                        <input
+                          key={l.qty}
+                          className="input-field tnum"
+                          aria-label={`Weight of ${l.product.name}`}
+                          style={{ padding: '3px 6px', textAlign: 'center', width: 70 }}
+                          inputMode="decimal"
+                          defaultValue={qtyLabel(l)}
+                          onBlur={(e) => {
+                            const weight = Math.round(Number(e.target.value) * 1000) / 1000;
+                            if (weight > 0) patchLine(l, { qty: weight });
+                            else e.target.value = qtyLabel(l);
+                          }}
+                          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                        />
+                      ) : (
+                        <span className="tnum" style={{ minWidth: 22, textAlign: 'center', fontWeight: 700 }}>{l.qty}</span>
+                      )}
+                      <button aria-label={`One more ${l.product.name}`} className="btn btn-secondary" style={{ padding: '1px 8px' }} onClick={() => patchLine(l, { qty: l.qty + 1 })}>+</button>
                     </div>
                   </td>
-                  <td style={{ color: 'var(--text-muted)' }}>Pcs</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{l.product.is_weighted ? 'kg' : 'pcs'}</td>
                   <td className="tnum" style={{ textAlign: 'right' }}>{money(l.product.selling_price)}</td>
                   <td>
                     <input
@@ -355,7 +387,7 @@ export const ExpressPos: React.FC = () => {
                     />
                   </td>
                   <td className="tnum" style={{ textAlign: 'right', fontWeight: 700, color: 'var(--accent-primary)' }}>
-                    {money(lineTotal(l))}
+                    {money(toRupees(priced[i].net))}
                   </td>
                   <td>
                     <button
@@ -371,9 +403,9 @@ export const ExpressPos: React.FC = () => {
               {cart.length === 0 && (
                 <tr>
                   <td colSpan={9} style={{ textAlign: 'center', padding: 34 }}>
-                    <div style={{ fontSize: 28 }}>🧺</div>
-                    <div style={{ fontWeight: 700, color: 'var(--text-secondary)', marginTop: 6 }}>Thela khaali hai</div>
-                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Scan karo ya item search karo</div>
+                    <ShoppingBasket size={34} color="var(--text-muted)" />
+                    <div style={{ fontWeight: 700, color: 'var(--text-secondary)', marginTop: 6 }}>The basket is empty</div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Scan a barcode or search for an item</div>
                   </td>
                 </tr>
               )}
@@ -389,7 +421,7 @@ export const ExpressPos: React.FC = () => {
           <Row label="Items" value={String(units)} />
           <Row label="Subtotal" value={money(subtotal)} />
           <Row label="Discount" value={`−${money(discount)}`} />
-          <Row label="Tax / GST" value={money(gst)} />
+          <Row label="GST (included)" value={money(gst)} />
           <div style={{ borderTop: '1px solid var(--border-medium)', margin: '8px 0', paddingTop: 8 }}>
             <div style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
               TOTAL AMOUNT
@@ -482,9 +514,9 @@ export const ExpressPos: React.FC = () => {
           className="btn btn-primary"
           disabled={cart.length === 0 || saving || !amountEntered || tendered < total - 0.005}
           onClick={completeSale}
-          style={{ width: '100%', marginTop: 14, padding: '15px 0', fontSize: '1.05rem', fontWeight: 800 }}
+          style={{ width: '100%', marginTop: 14, padding: '15px 0', fontSize: '1rem', fontWeight: 700 }}
         >
-          {saving ? 'SAVING…' : `F9 — SALE PAKKA   ₹${total.toFixed(2)}`}
+          {saving ? 'SAVING…' : `COMPLETE SALE (F9)   ${money(total)}`}
         </button>
         {held.length > 0 && (
           <div style={{ marginTop: 10 }}>

@@ -120,7 +120,7 @@ export const RegistersPage: React.FC = () => {
                         <button className="btn btn-secondary" style={{ padding: '4px 10px' }} onClick={() => viewDetail(s)}>Detail</button>
                         {s.status === 'OPEN' && (
                           <button className="btn btn-primary" style={{ padding: '4px 10px' }}
-                            onClick={() => { setCloseTarget(s); setActualCash(String(s.opening_cash ?? 0)); setNote(''); }}>
+                            onClick={() => { setCloseTarget(s); setActualCash(''); setNote(''); }}>
                             Close
                           </button>
                         )}
@@ -167,14 +167,14 @@ export const RegistersPage: React.FC = () => {
           </p>
           <div className="input-group">
             <label className="input-label">Counted Cash (₹) *</label>
-            <input className="input-field" type="number" min="0" step="0.01" value={actualCash}
+            <input className="input-field" type="number" min="0" step="0.01" autoFocus value={actualCash}
               onChange={(e) => setActualCash(e.target.value)} required />
           </div>
           <div className="input-group">
             <label className="input-label">Notes</label>
             <input className="input-field" value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
-          <button className="btn btn-primary" onClick={closeShift} disabled={busy} style={{ width: '100%' }}>
+          <button className="btn btn-primary" onClick={closeShift} disabled={busy || actualCash.trim() === ''} style={{ width: '100%' }}>
             {busy ? 'Closing…' : 'Close & Compute Variance'}
           </button>
         </Modal>
@@ -199,7 +199,7 @@ export const RegistersPage: React.FC = () => {
         <Modal title={`${detail.session.session_no} — ${detail.session.status}`} onClose={() => setDetail(null)} width={760}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 'var(--space-4)', marginBottom: 'var(--space-4)' }}>
             {(Object.entries(detail.breakdown) as [string, number][]).map(([key, value]) => (
-              <div key={key} style={{ display: 'flex', justifyContent: 'space-between', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--border-color)' }}>
+              <div key={key} style={{ display: 'flex', justifyContent: 'space-between', padding: 'var(--space-2) 0', borderBottom: '1px solid var(--border-light)' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>{key.replace(/_/g, ' ')}</span>
                 <strong style={{ color: (key === 'variance' || key === 'expected_cash') ? 'var(--text-primary)' : undefined }}>
                   {formatMoney(value)}
