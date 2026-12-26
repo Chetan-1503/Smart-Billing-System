@@ -11,7 +11,7 @@ if (-not (Test-Path $BackupDir)) { New-Item -ItemType Directory -Force -Path $Ba
 $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $target = Join-Path $BackupDir "smart_billing_$timestamp.dump"
 
-$env:PGPASSWORD = $env:PGPASSWORD ?? 'root'
+if (-not $env:PGPASSWORD) { throw 'Set PGPASSWORD to the postgres password first.' }
 & $pgDump -U postgres -h 127.0.0.1 -d smart_billing -Fc -f $target
 if ($LASTEXITCODE -ne 0) { throw "pg_dump failed with exit code $LASTEXITCODE" }
 

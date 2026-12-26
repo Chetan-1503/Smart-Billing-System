@@ -1,0 +1,4 @@
+target
+tests
+backups
+.jwt_secret

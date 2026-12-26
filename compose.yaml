@@ -1,0 +1,61 @@
+# Try the whole system:  docker compose up --build
+# Then open http://localhost:4173 and sign in as admin / admin123.
+#
+# This is a demo setup. For a real shop, change every password below.
+
+services:
+  db:
+    image: postgres:18-trixie
+    environment:
+      POSTGRES_DB: smart_billing
+      POSTGRES_USER: smart_billing
+      POSTGRES_PASSWORD: smart_billing
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "smart_billing", "-h", "127.0.0.1"]
+      interval: 2s
+      retries: 30
+
+  api:
+    build: services/rust_api
+    environment:
+      DATABASE_URL: postgres://smart_billing:smart_billing@db:5432/smart_billing
+      SERVER_HOST: 0.0.0.0
+    ports: ["8000:8000"]
+    volumes:
+      - api:/data
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8000"]
+      interval: 2s
+      retries: 30
+
+  analytics:
+    build: services/analytics
+    environment:
+      DATABASE_URL: postgres://smart_billing:smart_billing@db:5432/smart_billing
+      HOST: 0.0.0.0
+    ports: ["8100:8100"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build: apps/admin_react
+    ports: ["4173:80"]
+    depends_on:
+      api: { condition: service_healthy }
+
+  # Fills an empty shop with three months of sales, then exits.
+  demo-data:
+    image: python:3.13-slim
+    command: ["python", "/demo/seed.py", "--base", "http://api:8000"]
+    volumes:
+      - ./demo:/demo:ro
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  db:
+  api:

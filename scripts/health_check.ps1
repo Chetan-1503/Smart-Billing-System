@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = 'Continue'
 $psql = "C:\Program Files\PostgreSQL\18\bin\psql.exe"
-$env:PGPASSWORD = $env:PGPASSWORD ?? 'root'
+if (-not $env:PGPASSWORD) { throw 'Set PGPASSWORD to the postgres password first.' }
 $logDir = Join-Path $PSScriptRoot "..\logs"
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 $logFile = Join-Path $logDir ("health_check_{0}.log" -f (Get-Date -Format 'yyyyMMdd'))

@@ -8,7 +8,7 @@ $pgRestore = "C:\Program Files\PostgreSQL\18\bin\pg_restore.exe"
 $BackupDir = Join-Path $PSScriptRoot "..\backups"
 $DrillDb = "smart_billing_restore_drill"
 
-$env:PGPASSWORD = $env:PGPASSWORD ?? 'root'
+if (-not $env:PGPASSWORD) { throw 'Set PGPASSWORD to the postgres password first.' }
 
 if ($BackupFile -eq "") {
     $latest = Get-ChildItem $BackupDir -Filter 'smart_billing_*.dump' -ErrorAction SilentlyContinue |

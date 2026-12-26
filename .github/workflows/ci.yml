@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    name: API (Rust + PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: smart_billing_test
+          POSTGRES_USER: smart_billing
+          POSTGRES_PASSWORD: smart_billing
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    defaults:
+      run:
+        working-directory: services/rust_api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/rust_api
+      - run: cargo test --locked
+
+  desktop:
+    name: Desktop till (.NET + WPF)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: apps/pos_wpf
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - run: dotnet build SMart.POS.sln --configuration Release
+      - run: dotnet test SMart.POS.sln --configuration Release --no-build
+
+  dashboard:
+    name: Dashboard (React)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/admin_react
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/admin_react/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  mobile:
+    name: Mobile (Flutter)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/smart_mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  analytics:
+    name: Analytics (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/analytics
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt pytest httpx
+      - run: pytest -q
+
+  demo:
+    name: One-command demo (Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach
+      - name: Demo data loads
+        run: |
+          code=$(docker wait "$(docker compose ps --all --quiet demo-data)")
+          docker compose logs demo-data
+          test "$code" = 0
+      - name: Every service answers
+        run: |
+          curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:4173/
+          curl --fail http://localhost:8000/health
+          curl --fail http://localhost:8100/analytics/trends?days=7
+      - if: failure()
+        run: docker compose logs
