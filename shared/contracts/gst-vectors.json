@@ -1,0 +1,12 @@
+[
+  {"name": "whole price", "quantity": 1.0, "unit_price": 118.0, "discount": 0.0, "gst_rate": 18.0, "net": 118.0, "taxable": 100.0, "cgst": 9.0, "sgst": 9.0},
+  {"name": "odd paisa", "quantity": 1.0, "unit_price": 99.0, "discount": 0.0, "gst_rate": 18.0, "net": 99.0, "taxable": 83.9, "cgst": 7.55, "sgst": 7.55},
+  {"name": "five percent slab", "quantity": 3.0, "unit_price": 24.0, "discount": 0.0, "gst_rate": 5.0, "net": 72.0, "taxable": 68.57, "cgst": 1.72, "sgst": 1.71},
+  {"name": "weighed goods", "quantity": 0.335, "unit_price": 45.0, "discount": 0.0, "gst_rate": 5.0, "net": 15.08, "taxable": 14.36, "cgst": 0.36, "sgst": 0.36},
+  {"name": "discounted line", "quantity": 2.0, "unit_price": 100.0, "discount": 82.0, "gst_rate": 18.0, "net": 118.0, "taxable": 100.0, "cgst": 9.0, "sgst": 9.0},
+  {"name": "forty percent slab", "quantity": 2.0, "unit_price": 40.0, "discount": 0.0, "gst_rate": 40.0, "net": 80.0, "taxable": 57.14, "cgst": 11.43, "sgst": 11.43},
+  {"name": "exempt goods", "quantity": 2.5, "unit_price": 32.0, "discount": 0.0, "gst_rate": 0.0, "net": 80.0, "taxable": 80.0, "cgst": 0.0, "sgst": 0.0},
+  {"name": "tiny amount", "quantity": 1.0, "unit_price": 0.05, "discount": 0.0, "gst_rate": 18.0, "net": 0.05, "taxable": 0.04, "cgst": 0.01, "sgst": 0.0},
+  {"name": "large bill", "quantity": 48.0, "unit_price": 1249.5, "discount": 376.0, "gst_rate": 18.0, "net": 59600.0, "taxable": 50508.47, "cgst": 4545.77, "sgst": 4545.76},
+  {"name": "half paisa rounds up", "quantity": 0.5, "unit_price": 20.01, "discount": 0.0, "gst_rate": 5.0, "net": 10.01, "taxable": 9.53, "cgst": 0.24, "sgst": 0.24}
+]

@@ -1,444 +1,459 @@
+//! Turns events queued by offline devices into real transactions.
+//!
+//! Guarantees, each covered by a test in `tests/integrity.rs`:
+//!   * **Exactly once** — an event and its effects commit together, keyed by
+//!     the device's `event_id`. Re-sending is always safe.
+//!   * **Never dropped** — the reply lists every event's outcome, so a device
+//!     only forgets what the server has really stored. Failed events are
+//!     retried when they are sent again.
+//!   * **Never refused for being late** — an offline bill describes goods that
+//!     already left the shop. Shortages and price differences are recorded and
+//!     audited instead of rejecting the bill.
+
 use std::sync::Arc;
 
-use chrono::Utc;
-use serde_json::Value;
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
+use super::{EventOutcome, SyncEvent, SyncIngestResult};
+use crate::billing::{insert_sale_item, payment_status, record_payments, SaleItem};
+use crate::common::money::{to_paise, to_rupees};
+use crate::common::payment::Tender;
 use crate::config::AppState;
+use crate::inventory::fefo::{self, Shortage};
 use crate::realtime::publish;
 
-use super::{SyncEvent, SyncIngestResult};
+type Tx<'a> = Transaction<'a, Postgres>;
+type Broadcasts = Vec<(&'static str, Value)>;
+
+/// The signed-in user a device is syncing as.
+#[derive(Debug, Clone, Copy)]
+pub struct Actor {
+    pub user_id: Uuid,
+    pub can_adjust_stock: bool,
+}
 
 pub async fn process_sync_envelope(
     state: &Arc<AppState>,
     events: Vec<SyncEvent>,
+    actor: Actor,
 ) -> Result<SyncIngestResult, String> {
-    let pool = state
-        .pool
-        .as_ref()
-        .ok_or_else(|| "Database pool not configured".to_string())?;
-
-let mut accepted = 0;
-    let mut processed = 0;
-    let mut skipped = 0;
-
+    let mut results = Vec::with_capacity(events.len());
     for event in events {
-        accepted += 1;
-
-        // Idempotency check — a globally-unique event_id is never processed twice.
-        let existing: Option<(Uuid,)> = sqlx::query_as(
-            "SELECT id FROM sync_events WHERE aggregate_id = $1 OR payload->>'event_id' = $1",
-        )
-        .bind(&event.event_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
-        if existing.is_some() {
-            skipped += 1;
-            continue;
-        }
-
-        let sync_event_id = Uuid::new_v4();
-        let occurred_dt = chrono::DateTime::parse_from_rfc3339(&event.occurred_at)
-            .map(|dt| dt.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now());
-
-        let aggregate_type = match event.event_type.as_str() {
-            "STOCK_ADJUSTED" => "INVENTORY",
-            "DIRECT_RETURN" => "RETURN",
-            _ => "SALE",
+        let (status, error) = match ingest(state, &event, actor).await {
+            Ok(true) => ("processed", None),
+            Ok(false) => ("duplicate", None),
+            Err(error) => {
+                tracing::error!("Sync event {} failed: {error}", event.event_id);
+                ("failed", Some(error))
+            }
         };
-        sqlx::query(
-            r#"
-            INSERT INTO sync_events (id, event_type, device_id, aggregate_type, aggregate_id, payload, occurred_at, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
-            "#,
-        )
-        .bind(sync_event_id)
-        .bind(&event.event_type)
-        .bind(&event.device_id)
-        .bind(aggregate_type)
-        .bind(&event.event_id)
-        .bind(&event.payload)
-        .bind(occurred_dt)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
-        if let Err(err) = process_event(state, sync_event_id, &event.event_type, &event.device_id, &event.payload).await {
-            tracing::error!("Failed to process event {}: {}", event.event_id, err);
-            sqlx::query(
-                "UPDATE sync_events SET status = 'failed', error_detail = $2, retry_count = retry_count + 1 WHERE id = $1",
-            )
-            .bind(sync_event_id)
-            .bind(&err)
-            .execute(pool)
-            .await
-            .map_err(|e| e.to_string())?;
-            continue;
-        }
-
-        processed += 1;
+        results.push(EventOutcome { event_id: event.event_id, status, error });
     }
 
+    let count = |status: &str| results.iter().filter(|r| r.status == status).count();
+    let failed = count("failed");
     Ok(SyncIngestResult {
-        accepted,
-        processed,
-        skipped_duplicates: skipped,
-        status: "success".to_string(),
+        accepted: results.len(),
+        processed: count("processed"),
+        skipped_duplicates: count("duplicate"),
+        failed,
+        status: if failed == 0 { "success" } else { "partial" }.to_string(),
+        results,
     })
 }
 
-/// Process a single sync event by type. Commits the business transaction and
-/// marks the event processed on success. Reusable by the retry endpoint.
-pub async fn process_event(
-    state: &Arc<AppState>,
-    sync_event_id: Uuid,
-    event_type: &str,
-    device_id: &str,
-    payload: &Value,
-) -> Result<(), String> {
-    let pool = state
-        .pool
-        .as_ref()
-        .ok_or_else(|| "Database pool not configured".to_string())?;
-
-    match event_type {
-        "SALE_CREATED" => {
-            let outcome = {
-                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-                let outcome = handle_sale_created_event(&mut tx, payload).await?;
-                tx.commit().await.map_err(|e| e.to_string())?;
-                outcome
-            };
-
-            publish(state, "SALE_CREATED", serde_json::json!({
-                "sale_id": outcome.sale_id,
-                "bill_no": outcome.bill_no,
-                "grand_total": outcome.grand_total,
-                "device_id": device_id,
-            }));
-
-            publish(state, "PAYMENT_RECEIVED", serde_json::json!({
-                "sale_id": outcome.sale_id,
-                "amount": outcome.payment_amount,
-                "method": outcome.payment_method,
-            }));
-
-            for (product_id, sku, new_stock) in outcome.stock_updates {
-                publish(state, "STOCK_UPDATED", serde_json::json!({
-                    "product_id": product_id,
-                    "sku": sku,
-                    "new_stock": new_stock,
-                }));
-            }
-        }
-        "DIRECT_RETURN" => {
-            let outcome = {
-                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-                let outcome = handle_direct_return_event(&mut tx, payload).await?;
-                tx.commit().await.map_err(|e| e.to_string())?;
-                outcome
-            };
-
-            publish(state, "RETURN_CREATED", serde_json::json!({
-                "return_id": outcome.return_id,
-                "product_id": outcome.product_id,
-                "sku": outcome.sku,
-                "quantity": outcome.quantity,
-            }));
-            publish(state, "STOCK_UPDATED", serde_json::json!({
-                "product_id": outcome.product_id,
-                "sku": outcome.sku,
-                "new_stock": outcome.new_stock,
-            }));
-        }
-        "STOCK_ADJUSTED" => {
-            let outcome = {
-                let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-                let outcome = handle_stock_adjusted_event(&mut tx, payload).await?;
-                tx.commit().await.map_err(|e| e.to_string())?;
-                outcome
-            };
-
-            publish(state, "STOCK_UPDATED", serde_json::json!({
-                "product_id": outcome.product_id,
-                "sku": outcome.sku,
-                "new_stock": outcome.new_stock,
-            }));
-        }
-        _ => {}
-    }
-
-    sqlx::query("UPDATE sync_events SET status = 'processed', processed_at = now() WHERE id = $1")
-        .bind(sync_event_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-struct StockAdjustedOutcome {
-    product_id: Uuid,
-    sku: String,
-    new_stock: f64,
-}
-
-async fn handle_stock_adjusted_event(
-    tx: &mut Transaction<'_, Postgres>,
-    payload: &Value,
-) -> Result<StockAdjustedOutcome, String> {
-    let product_id = payload["product_id"]
-        .as_str()
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| "STOCK_ADJUSTED is missing a valid product_id".to_string())?;
-    let adjustment_qty = payload["adjustment_qty"].as_f64().unwrap_or(0.0);
-    if adjustment_qty == 0.0 {
-        return Err("STOCK_ADJUSTED adjustment_qty must be non-zero".to_string());
-    }
-    let reference_id = payload["adjustment_id"]
-        .as_str()
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .unwrap_or_else(Uuid::new_v4);
-    let adjusted_by = payload["adjusted_by"]
-        .as_str()
-        .and_then(|value| Uuid::parse_str(value).ok());
-
-    // The delta is applied on the server — never overwrites the live count with
-    // stale values (no last-write-wins).
-    let updated: Option<(String, f64)> = sqlx::query_as(
-        "UPDATE products SET stock_quantity = GREATEST(0, stock_quantity + $1) WHERE id = $2 RETURNING sku, stock_quantity",
-    )
-    .bind(adjustment_qty)
-    .bind(product_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(|e| format!("Stock adjustment update error: {e}"))?;
-
-    let Some((sku, new_stock)) = updated else {
-        return Err("Adjusted product was not found".to_string());
+/// Store the event in the inbox, then process it. `Ok(false)` = already done.
+async fn ingest(state: &Arc<AppState>, event: &SyncEvent, actor: Actor) -> Result<bool, String> {
+    let pool = state.pool.as_ref().ok_or("Database is not available")?;
+    let occurred_at = DateTime::parse_from_rfc3339(&event.occurred_at)
+        .map(|t| t.with_timezone(&Utc))
+        .map_err(|_| "occurred_at must be an RFC 3339 timestamp".to_string())?;
+    let aggregate_type = match event.event_type.as_str() {
+        "SALE_CREATED" => "SALE",
+        "DIRECT_RETURN" => "RETURN",
+        _ => "INVENTORY",
     };
 
+    // The inbox row is written on its own, so a failing event stays visible
+    // (and retryable) in Sync Diagnostics.
     sqlx::query(
         r#"
-        INSERT INTO inventory_transactions
-            (product_id, transaction_type, reference_type, reference_id,
-             quantity_change, quantity_before, quantity_after, performed_by)
-        VALUES ($1, 'ADJUSTMENT', 'STOCK_ADJUSTED', $2, $3, $4, $5, $6)
+        INSERT INTO sync_events (id, event_type, device_id, aggregate_type, aggregate_id, payload, occurred_at, status)
+        VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, 'pending')
+        ON CONFLICT (aggregate_id) DO NOTHING
         "#,
     )
-    .bind(product_id)
-    .bind(reference_id)
-    .bind(adjustment_qty)
-    .bind(new_stock - adjustment_qty)
-    .bind(new_stock)
-    .bind(adjusted_by)
-    .execute(&mut **tx)
+    .bind(&event.event_type)
+    .bind(&event.device_id)
+    .bind(aggregate_type)
+    .bind(&event.event_id)
+    .bind(&event.payload)
+    .bind(occurred_at)
+    .execute(pool)
     .await
-    .map_err(|e| format!("Stock adjustment ledger insert error: {e}"))?;
+    .map_err(|e| e.to_string())?;
 
-    Ok(StockAdjustedOutcome {
-        product_id,
-        sku,
-        new_stock,
-    })
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM sync_events WHERE aggregate_id = $1")
+        .bind(&event.event_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    process_event(state, id, actor).await
 }
 
-struct DirectReturnOutcome {
-    return_id: Uuid,
-    product_id: Uuid,
-    sku: String,
-    quantity: f64,
-    new_stock: f64,
-}
+/// Process one inbox row. The row stays locked while its effects are applied
+/// and is marked processed in the same transaction.
+pub async fn process_event(state: &Arc<AppState>, id: Uuid, actor: Actor) -> Result<bool, String> {
+    let pool = state.pool.as_ref().ok_or("Database is not available")?;
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
-async fn handle_direct_return_event(
-    tx: &mut Transaction<'_, Postgres>,
-    payload: &Value,
-) -> Result<DirectReturnOutcome, String> {
-    let return_id = payload["return_id"]
-        .as_str()
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| "DIRECT_RETURN is missing a valid return_id".to_string())?;
-    let product_id = payload["product_id"]
-        .as_str()
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or_else(|| "DIRECT_RETURN is missing a valid product_id".to_string())?;
-let quantity = payload["quantity"].as_f64().unwrap_or(0.0);
-    if quantity <= 0.0 {
-        return Err("DIRECT_RETURN quantity must be greater than zero".to_string());
+    let (event_type, status, payload, occurred_at): (String, String, Value, DateTime<Utc>) =
+        sqlx::query_as("SELECT event_type, status, payload, occurred_at FROM sync_events WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    if status == "processed" {
+        return Ok(false);
     }
 
-    let sku: Option<String> = sqlx::query_scalar("SELECT sku FROM products WHERE id = $1")
-        .bind(product_id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(|e| format!("Direct return product lookup error: {e}"))?;
-
-    let Some(new_stock) = crate::inventory::fefo::restock_product(
-        &mut *tx, product_id, quantity, "DIRECT_RETURN", return_id, None,
-    )
-    .await?
-    else {
-        return Err("Returned product was not found".to_string());
+    let outcome = match event_type.as_str() {
+        "SALE_CREATED" => sale_created(&mut tx, &payload, occurred_at, actor).await,
+        "DIRECT_RETURN" => direct_return(&mut tx, &payload, occurred_at, actor).await,
+        "STOCK_ADJUSTED" => stock_adjusted(&mut tx, &payload, actor).await,
+        "INVENTORY_SCANNED" => inventory_scanned(&mut tx, id, &payload, actor).await,
+        // Informational: kept in the inbox so someone can map the barcode.
+        "BARCODE_SCAN_UNKNOWN" => Ok(Vec::new()),
+        other => Err(format!("Unknown event type: {other}")),
     };
 
-    let sku = sku.unwrap_or_else(|| "UNKNOWN".to_string());
+    let broadcasts = match outcome {
+        Ok(broadcasts) => broadcasts,
+        Err(error) => {
+            tx.rollback().await.map_err(|e| e.to_string())?;
+            sqlx::query("UPDATE sync_events SET status = 'failed', error_detail = $2, retry_count = retry_count + 1 WHERE id = $1 AND status <> 'processed'")
+                .bind(id)
+                .bind(&error)
+                .execute(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            return Err(error);
+        }
+    };
 
-    Ok(DirectReturnOutcome {
-        return_id,
-        product_id,
-        sku,
-        quantity,
-        new_stock,
-    })
+    sqlx::query("UPDATE sync_events SET status = 'processed', processed_at = now(), error_detail = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+
+    for (event, payload) in broadcasts {
+        publish(state, event, payload);
+    }
+    Ok(true)
 }
 
-struct SaleOutcome {
-    sale_id: Uuid,
-    bill_no: String,
-    grand_total: f64,
-    payment_method: String,
-    payment_amount: f64,
-    stock_updates: Vec<(Uuid, String, f64)>,
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+fn uuid_field(payload: &Value, key: &str) -> Option<Uuid> {
+    payload[key].as_str().and_then(|v| Uuid::parse_str(v).ok())
 }
 
-async fn handle_sale_created_event(
-    tx: &mut Transaction<'_, Postgres>,
-    payload: &Value,
-) -> Result<SaleOutcome, String> {
-    let bill_no = payload["bill_no"]
-        .as_str()
-        .unwrap_or("INV-UNK")
-        .to_string();
-    let device_id = payload["device_id"]
-        .as_str()
-        .unwrap_or("POS-UNKNOWN")
-        .to_string();
-    let customer_name = payload["customer_name"].as_str();
-    let customer_phone = payload["customer_phone"].as_str();
-    let subtotal = payload["subtotal"].as_f64().unwrap_or(0.0);
-    let discount = payload["discount_amount"].as_f64().unwrap_or(0.0);
-    let taxable = payload["taxable_amount"].as_f64().unwrap_or(0.0);
-    let cgst = payload["cgst_amount"].as_f64().unwrap_or(0.0);
-    let sgst = payload["sgst_amount"].as_f64().unwrap_or(0.0);
-    let grand_total = payload["grand_total"].as_f64().unwrap_or(0.0);
-    let payment_split = payload.get("payment_split");
+fn text_field<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
+    payload[key].as_str().map(str::trim).filter(|v| !v.is_empty())
+}
 
+fn stock_updated(product_id: Uuid, sku: &str, new_stock: f64) -> (&'static str, Value) {
+    ("STOCK_UPDATED", json!({ "product_id": product_id, "sku": sku, "new_stock": new_stock }))
+}
+
+async fn flag(tx: &mut Tx<'_>, actor: Actor, action: &str, sale_id: Uuid, detail: Value) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, new_value) \
+         VALUES ($1, (SELECT username FROM users WHERE id = $1), $2, 'sale', $3, $4)",
+    )
+    .bind(actor.user_id)
+    .bind(action)
+    .bind(sale_id)
+    .bind(detail)
+    .execute(&mut **tx)
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// The device names the user who made the entry; fall back to whoever is syncing.
+async fn resolve_user(tx: &mut Tx<'_>, claimed: Option<Uuid>, actor: Actor) -> Result<Uuid, String> {
+    let known: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND id <> '00000000-0000-0000-0000-000000000000'")
+            .bind(claimed)
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    Ok(known.unwrap_or(actor.user_id))
+}
+
+/// The register shift that was running at this counter (or for this cashier)
+/// when the event happened, even if it has been closed since.
+async fn find_shift(
+    tx: &mut Tx<'_>,
+    terminal_id: Option<Uuid>,
+    cashier_id: Uuid,
+    at: DateTime<Utc>,
+) -> Result<Option<Uuid>, String> {
+    sqlx::query_scalar(
+        r#"
+        SELECT id FROM register_sessions
+        WHERE (cashier_id = $1 OR terminal_id = $2)
+          AND opened_at <= $3 AND (closed_at IS NULL OR closed_at >= $3)
+        ORDER BY (cashier_id = $1) DESC, opened_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(cashier_id)
+    .bind(terminal_id)
+    .bind(at)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// New counters enrol themselves the first time they sync.
+async fn resolve_terminal(tx: &mut Tx<'_>, code: &str) -> Result<Option<Uuid>, String> {
+    sqlx::query_scalar(
+        r#"
+        INSERT INTO terminals (store_id, code, name, terminal_type, last_seen_at)
+        SELECT id, $1, $1, 'POS', now() FROM stores WHERE is_active ORDER BY created_at LIMIT 1
+        ON CONFLICT (code) DO UPDATE SET last_seen_at = now()
+        RETURNING id
+        "#,
+    )
+    .bind(code)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+// ── event handlers ──────────────────────────────────────────────────────────
+
+async fn sale_created(tx: &mut Tx<'_>, payload: &Value, at: DateTime<Utc>, actor: Actor) -> Result<Broadcasts, String> {
+    let printed_bill_no = text_field(payload, "bill_no").ok_or("Bill has no number")?;
+    let counter = text_field(payload, "device_id").unwrap_or("POS-UNKNOWN");
+    let items = payload["items"].as_array().filter(|i| !i.is_empty()).ok_or("Bill has no items")?;
+    let money = |key: &str| to_paise(payload[key].as_f64().unwrap_or(0.0));
+
+    let grand_total = money("grand_total");
+    let tender = Tender::resolve(payload.get("payment_split"), text_field(payload, "payment_method"), grand_total)?;
+    let customer_id = uuid_field(payload, "customer_id");
+    let cashier_id = resolve_user(tx, uuid_field(payload, "cashier_id"), actor).await?;
+    let terminal_id = resolve_terminal(tx, counter).await?;
+    let shift_id = find_shift(tx, terminal_id, cashier_id, at).await?;
     let sale_id = Uuid::new_v4();
-    let system_user_id = Uuid::nil();
-    let mut stock_updates: Vec<(Uuid, String, f64)> = Vec::new();
+
+    // A clashing number (two counters set up with the same code) must not cost
+    // the shop a bill: keep it under a distinguishable number and flag it.
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sales WHERE bill_no = $1)")
+        .bind(printed_bill_no)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    let bill_no = if taken {
+        format!("{printed_bill_no}-{}", &sale_id.simple().to_string()[..4].to_uppercase())
+    } else {
+        printed_bill_no.to_string()
+    };
 
     sqlx::query(
         r#"
-        INSERT INTO sales (
-            id, bill_no, counter_id, cashier_id, customer_name, customer_phone,
-            subtotal, tax_amount, discount_amount, taxable_amount, cgst_amount, sgst_amount, grand_total, payment_split
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        INSERT INTO sales (id, bill_no, counter_id, cashier_id, customer_id, customer_name, customer_phone,
+                           subtotal, tax_amount, discount_amount, taxable_amount, cgst_amount, sgst_amount,
+                           grand_total, payment_split, payment_status, terminal_id, register_session_id, created_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         "#,
     )
     .bind(sale_id)
     .bind(&bill_no)
-    .bind(device_id)
-    .bind(system_user_id)
-    .bind(customer_name)
-    .bind(customer_phone)
-    .bind(subtotal)
-    .bind(cgst + sgst)
-    .bind(discount)
-    .bind(taxable)
-    .bind(cgst)
-    .bind(sgst)
-    .bind(grand_total)
-    .bind(payment_split)
+    .bind(counter)
+    .bind(cashier_id)
+    .bind(customer_id)
+    .bind(text_field(payload, "customer_name"))
+    .bind(text_field(payload, "customer_phone"))
+    .bind(to_rupees(money("subtotal")))
+    .bind(to_rupees(money("cgst_amount") + money("sgst_amount")))
+    .bind(to_rupees(money("discount_amount")))
+    .bind(to_rupees(money("taxable_amount")))
+    .bind(to_rupees(money("cgst_amount")))
+    .bind(to_rupees(money("sgst_amount")))
+    .bind(to_rupees(grand_total))
+    .bind(tender.to_json())
+    .bind(payment_status(&tender))
+    .bind(terminal_id)
+    .bind(shift_id)
+    .bind(at)
     .execute(&mut **tx)
     .await
-    .map_err(|e| format!("Insert sales error: {}", e))?;
+    .map_err(|e| format!("Saving bill failed: {e}"))?;
 
-    // Payment record — derive the dominant tender method from the split.
-    let (method, paid) = crate::common::payment::derive_payment_method(payment_split, None);
-    let amount = if paid > 0.0 { paid } else { grand_total };
-    let payment_no = format!("PAY-{}", Uuid::new_v4().simple().to_string().to_uppercase());
-    sqlx::query(
-        r#"
-        INSERT INTO payments (sale_id, payment_no, amount, payment_method, status)
-        VALUES ($1, $2, $3, $4, 'PAID')
-        "#,
-    )
-    .bind(sale_id)
-    .bind(&payment_no)
-    .bind(amount)
-    .bind(method)
-    .execute(&mut **tx)
-    .await
-    .map_err(|e| format!("Insert payment error: {}", e))?;
+    let mut broadcasts: Broadcasts = vec![(
+        "SALE_CREATED",
+        json!({ "sale_id": sale_id, "bill_no": bill_no, "grand_total": to_rupees(grand_total),
+                "counter_id": counter, "method": tender.label() }),
+    )];
+    let mut line_sum = 0;
 
-    if let Some(items) = payload["items"].as_array() {
-        for item in items {
-            let sku = item["sku"].as_str().unwrap_or("");
-            let name = item["name"].as_str().unwrap_or("Item");
-            let qty = item["quantity"].as_f64().unwrap_or(1.0);
-            let price = item["unit_price"].as_f64().unwrap_or(0.0);
-            let item_disc = item["discount_amount"].as_f64().unwrap_or(0.0);
-            let gst_rate = item["gst_rate"].as_f64().unwrap_or(18.0);
-            let line_total = item["line_total"].as_f64().unwrap_or(price * qty);
+    // Same product order as live billing, so the two can never deadlock.
+    let mut ordered: Vec<&Value> = items.iter().collect();
+    let mut catalog = Vec::with_capacity(ordered.len());
+    for item in ordered.drain(..) {
+        let sku = text_field(item, "sku").ok_or("Bill line has no SKU")?;
+        let product: Option<(Uuid, f64)> =
+            sqlx::query_as("SELECT id, COALESCE(selling_price, mrp) FROM products WHERE sku = $1")
+                .bind(sku)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        catalog.push((product, sku, item));
+    }
+    catalog.sort_by_key(|(product, ..)| product.map(|p| p.0));
 
-            let item_id = Uuid::new_v4();
+    for (product, sku, item) in catalog {
+        let quantity = item["quantity"].as_f64().filter(|q| *q > 0.0).ok_or("Bill line has no quantity")?;
+        let unit_price = item["unit_price"].as_f64().ok_or("Bill line has no price")?;
+        let line_total = to_paise(item["line_total"].as_f64().unwrap_or(unit_price * quantity));
+        line_sum += line_total;
 
-            sqlx::query(
-                r#"
-                INSERT INTO sale_items (id, sale_id, sku, product_name, quantity, unit_price, discount_amount, gst_rate, line_total)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                "#,
+        if let Some((product_id, catalog_price)) = product {
+            let (_, new_stock) = fefo::deduct(
+                tx, product_id, quantity, "SALE", "SALE", sale_id, Some(cashier_id), Shortage::Record,
             )
-            .bind(item_id)
-            .bind(sale_id)
-            .bind(sku)
-            .bind(name)
-            .bind(qty)
-            .bind(price)
-            .bind(item_disc)
-            .bind(gst_rate)
-            .bind(line_total)
+            .await?;
+            if new_stock < 0.0 {
+                flag(tx, actor, "STOCK_SHORTFALL", sale_id,
+                     json!({ "bill_no": bill_no, "sku": sku, "stock_now": new_stock })).await?;
+            }
+            if to_paise(catalog_price) != to_paise(unit_price) {
+                flag(tx, actor, "PRICE_MISMATCH", sale_id,
+                     json!({ "bill_no": bill_no, "sku": sku, "billed": unit_price, "catalog": catalog_price })).await?;
+            }
+            broadcasts.push(stock_updated(product_id, sku, new_stock));
+        } else {
+            flag(tx, actor, "UNKNOWN_PRODUCT_SOLD", sale_id, json!({ "bill_no": bill_no, "sku": sku })).await?;
+        }
+
+        insert_sale_item(tx, &SaleItem {
+            id: Uuid::new_v4(),
+            sale_id,
+            product_id: product.map(|p| p.0),
+            sku: sku.to_string(),
+            product_name: text_field(item, "name").unwrap_or(sku).to_string(),
+            quantity,
+            unit_price,
+            discount_amount: item["discount_amount"].as_f64().unwrap_or(0.0),
+            gst_rate: item["gst_rate"].as_f64().unwrap_or(0.0),
+            line_total: to_rupees(line_total),
+        })
+        .await
+        .map_err(|e| format!("Saving bill line failed: {e}"))?;
+    }
+
+    if taken {
+        flag(tx, actor, "BILL_NUMBER_CLASH", sale_id, json!({ "printed": printed_bill_no, "stored": bill_no })).await?;
+    }
+    if line_sum != grand_total || tender.total() != grand_total {
+        flag(tx, actor, "BILL_TOTAL_MISMATCH", sale_id, json!({
+            "bill_no": bill_no, "lines": to_rupees(line_sum),
+            "paid": to_rupees(tender.total()), "printed": to_rupees(grand_total),
+        }))
+        .await?;
+    }
+
+    let over_limit = record_payments(tx, sale_id, customer_id, &tender, Some(cashier_id), terminal_id, at)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(balance) = over_limit {
+        flag(tx, actor, "CREDIT_LIMIT_EXCEEDED", sale_id, json!({ "bill_no": bill_no, "balance": balance })).await?;
+    }
+
+    Ok(broadcasts)
+}
+
+/// A return at the counter without the original bill.
+async fn direct_return(tx: &mut Tx<'_>, payload: &Value, at: DateTime<Utc>, actor: Actor) -> Result<Broadcasts, String> {
+    let return_id = uuid_field(payload, "return_id").ok_or("Return has no id")?;
+    let product_id = uuid_field(payload, "product_id").ok_or("Return has no product")?;
+    let quantity = payload["quantity"].as_f64().filter(|q| *q > 0.0).ok_or("Return quantity must be positive")?;
+    let user = resolve_user(tx, uuid_field(payload, "cashier_id"), actor).await?;
+    let reason = text_field(payload, "reason").unwrap_or("Counter return without bill");
+
+    let new_stock =
+        fefo::adjust(tx, product_id, quantity, "RETURN", "DIRECT_RETURN", return_id, Some(user), Some(reason)).await?;
+
+    // Money handed back leaves the drawer, so the shift must expect less cash.
+    let refund = to_paise(payload["refund_amount"].as_f64().unwrap_or(0.0));
+    if refund > 0 && text_field(payload, "refund_method").unwrap_or("CASH") == "CASH" {
+        if let Some(shift) = find_shift(tx, None, user, at).await? {
+            sqlx::query(
+                "INSERT INTO cash_movements (session_id, movement_type, amount, reference_type, reference_id, note, created_by, created_at) \
+                 VALUES ($1, 'REFUND', $2::float8::numeric, 'DIRECT_RETURN', $3, $4, $5, $6)",
+            )
+            .bind(shift)
+            .bind(to_rupees(refund))
+            .bind(return_id)
+            .bind(reason)
+            .bind(user)
+            .bind(at)
             .execute(&mut **tx)
             .await
-            .map_err(|e| format!("Insert sale_item error: {}", e))?;
-
-            if !sku.is_empty() {
-                // Deduct through FEFO batch lanes so synced bills respect expiry order.
-                let product_id: Option<Uuid> =
-                    sqlx::query_scalar("SELECT id FROM products WHERE sku = $1")
-                        .bind(sku)
-                        .fetch_optional(&mut **tx)
-                        .await
-                        .map_err(|e| format!("Product lookup error: {}", e))?;
-
-                if let Some(product_id) = product_id {
-                    let (_, new_stock) = crate::inventory::fefo::deduct_fefo(
-                        &mut *tx, product_id, qty, "SALE", "SALE_SYNC", sale_id, None,
-                    )
-                    .await
-                    .map_err(|e| format!("Deduct stock error: {e}"))?;
-
-                    stock_updates.push((product_id, sku.to_string(), new_stock));
-                }
-            }
+            .map_err(|e| e.to_string())?;
         }
     }
 
-    let (payment_method, paid) = crate::common::payment::derive_payment_method(payment_split, None);
-    let payment_amount = if paid > 0.0 { paid } else { grand_total };
+    Ok(vec![
+        ("RETURN_CREATED", json!({ "return_id": return_id, "product_id": product_id, "quantity": quantity })),
+        stock_updated(product_id, text_field(payload, "sku").unwrap_or_default(), new_stock),
+    ])
+}
 
-    Ok(SaleOutcome {
-        sale_id,
-        bill_no,
-        grand_total,
-        payment_method,
-        payment_amount,
-        stock_updates,
-    })
+/// A signed correction from a stock audit. It carries the *difference*, never
+/// the count itself, so audits and sales can overlap safely.
+async fn stock_adjusted(tx: &mut Tx<'_>, payload: &Value, actor: Actor) -> Result<Broadcasts, String> {
+    if !actor.can_adjust_stock {
+        return Err("Missing permission: STOCK_ADJUST".into());
+    }
+    let product_id = uuid_field(payload, "product_id").ok_or("Adjustment has no product")?;
+    let delta = payload["adjustment_qty"].as_f64().ok_or("Adjustment has no quantity")?;
+    let reference = uuid_field(payload, "adjustment_id").unwrap_or_else(Uuid::new_v4);
+    let user = resolve_user(tx, uuid_field(payload, "adjusted_by"), actor).await?;
+
+    let new_stock = fefo::adjust(
+        tx, product_id, delta, "ADJUSTMENT", "STOCK_ADJUSTED", reference, Some(user), text_field(payload, "reason"),
+    )
+    .await?;
+    Ok(vec![stock_updated(product_id, "", new_stock)])
+}
+
+/// Goods scanned into the store room.
+async fn inventory_scanned(tx: &mut Tx<'_>, event_id: Uuid, payload: &Value, actor: Actor) -> Result<Broadcasts, String> {
+    if !actor.can_adjust_stock {
+        return Err("Missing permission: STOCK_ADJUST".into());
+    }
+    let sku = text_field(payload, "sku").ok_or("Scan has no SKU")?;
+    let quantity = payload["quantity"].as_f64().ok_or("Scan has no quantity")?;
+    let product_id: Uuid = sqlx::query_scalar("SELECT id FROM products WHERE sku = $1")
+        .bind(sku)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Unknown product: {sku}"))?;
+
+    let new_stock = fefo::adjust(
+        tx, product_id, quantity, "ADJUSTMENT", "SCAN", event_id, Some(actor.user_id), Some("Scanned in store room"),
+    )
+    .await?;
+    Ok(vec![stock_updated(product_id, sku, new_stock)])
 }

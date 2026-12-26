@@ -4,12 +4,14 @@
 //! counted / variance) -> RECONCILE (manager review).
 //!
 //! Expected cash is **computed from authoritative transactions**, never entered
-//! by the user:
+//! by the user. Expenses, refunds and collections count towards the shift of
+//! the cashier who handled the cash, so parallel shifts never share them:
 //!   expected = opening_cash
 //!           + cash_sales (payment_split.cash in-session)
 //!           - cash_refunds (returns refunded in cash in-session)
 //!           - cash_expenses (cash expenses in-session)
 //!           - cash_supplier_payments (cash supplier payments in-session)
+//!           + cash_collections (customers paying off credit in cash)
 //!           + net_cash_movements (explicit CASH_IN/OUT log)
 //!
 //! Money is kept exact (BigDecimal) internally and serialized as f64 for the
@@ -53,10 +55,14 @@ pub struct RegisterSession {
     pub terminal_id: Option<Uuid>,
     pub cashier_id: Option<Uuid>,
     pub opened_at: DateTime<Utc>,
+    #[serde(serialize_with = "as_number")]
     pub opening_cash: BigDecimal,
     pub closed_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "as_optional_number")]
     pub closing_cash: Option<BigDecimal>,
+    #[serde(serialize_with = "as_optional_number")]
     pub expected_cash: Option<BigDecimal>,
+    #[serde(serialize_with = "as_optional_number")]
     pub variance: Option<BigDecimal>,
     pub status: String,
     pub opened_by: Option<Uuid>,
@@ -71,6 +77,7 @@ pub struct CashMovement {
     pub id: Uuid,
     pub session_id: Uuid,
     pub movement_type: String,
+    #[serde(serialize_with = "as_number")]
     pub amount: BigDecimal,
     pub reference_type: Option<String>,
     pub reference_id: Option<Uuid>,
@@ -93,6 +100,7 @@ pub struct ExpectedBreakdown {
     pub cash_refunds: f64,
     pub cash_expenses: f64,
     pub cash_supplier_payments: f64,
+    pub cash_collections: f64,
     pub net_cash_movements: f64,
     pub expected_cash: f64,
     pub counted_cash: f64,
@@ -144,6 +152,18 @@ fn bd(v: f64) -> BigDecimal {
 
 fn to_f64(v: &BigDecimal) -> f64 {
     v.to_string().parse().unwrap_or(0.0)
+}
+
+/// The API speaks JSON numbers; the database keeps exact decimals.
+fn as_number<S: serde::Serializer>(v: &BigDecimal, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f64(to_f64(v))
+}
+
+fn as_optional_number<S: serde::Serializer>(v: &Option<BigDecimal>, s: S) -> Result<S::Ok, S::Error> {
+    match v {
+        Some(v) => s.serialize_some(&to_f64(v)),
+        None => s.serialize_none(),
+    }
 }
 
 fn session_no() -> String {
@@ -208,15 +228,11 @@ async fn compute_expected_cash(
         r#"
         SELECT COALESCE(SUM(r.grand_total::numeric), 0)::numeric
         FROM returns r
-        JOIN sales s ON s.id = r.original_sale_id
-        WHERE r.refund_method = 'CASH'
-          AND (s.register_session_id = $1
-               OR (s.register_session_id IS NULL AND $2::uuid IS NOT NULL
-                   AND s.terminal_id = $2 AND s.created_at >= $3 AND s.created_at <= $4))
+        WHERE r.refund_method = 'CASH' AND r.processed_by = $1
+          AND r.created_at >= $2 AND r.created_at <= $3
         "#,
     )
-    .bind(session.id)
-    .bind(session.terminal_id)
+    .bind(session.cashier_id)
     .bind(opened)
     .bind(closed)
     .fetch_one(&mut **tx)
@@ -226,11 +242,12 @@ async fn compute_expected_cash(
         r#"
         SELECT COALESCE(SUM(amount::numeric), 0)::numeric
         FROM expenses
-        WHERE payment_method = 'CASH' AND created_at >= $1 AND created_at <= $2
+        WHERE payment_method = 'CASH' AND created_at >= $1 AND created_at <= $2 AND recorded_by = $3
         "#,
     )
     .bind(opened)
     .bind(closed)
+    .bind(session.cashier_id)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -238,11 +255,26 @@ async fn compute_expected_cash(
         r#"
         SELECT COALESCE(SUM(amount::numeric), 0)::numeric
         FROM supplier_payments
-        WHERE payment_method = 'CASH' AND paid_at >= $1 AND paid_at <= $2
+        WHERE payment_method = 'CASH' AND paid_at >= $1 AND paid_at <= $2 AND recorded_by = $3
         "#,
     )
     .bind(opened)
     .bind(closed)
+    .bind(session.cashier_id)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let cash_collections: BigDecimal = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(-amount::numeric), 0)::numeric
+        FROM customer_transactions
+        WHERE transaction_type = 'PAYMENT' AND payment_method = 'CASH'
+          AND created_at >= $1 AND created_at <= $2 AND created_by = $3
+        "#,
+    )
+    .bind(opened)
+    .bind(closed)
+    .bind(session.cashier_id)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -257,7 +289,7 @@ async fn compute_expected_cash(
     .await?;
 
     let expected = &session.opening_cash + &cash_sales - &cash_refunds - &cash_expenses
-        - &cash_supplier_payments + &net_cash_movements;
+        - &cash_supplier_payments + &cash_collections + &net_cash_movements;
 
     Ok(ExpectedBreakdown {
         opening_cash: to_f64(&session.opening_cash),
@@ -265,6 +297,7 @@ async fn compute_expected_cash(
         cash_refunds: to_f64(&cash_refunds),
         cash_expenses: to_f64(&cash_expenses),
         cash_supplier_payments: to_f64(&cash_supplier_payments),
+        cash_collections: to_f64(&cash_collections),
         net_cash_movements: to_f64(&net_cash_movements),
         expected_cash: to_f64(&expected),
         counted_cash: to_f64(&session.closing_cash.clone().unwrap_or_default()),
@@ -358,12 +391,7 @@ pub async fn list_registers(
     if let Some(ref status) = params.status {
         qb.push(" AND status = ").push_bind(status.to_uppercase());
     }
-    if let Some(ref from) = params.from {
-        qb.push(" AND opened_at >= ").push_bind(from.as_str());
-    }
-    if let Some(ref to) = params.to {
-        qb.push(" AND opened_at <= ").push_bind(to.as_str());
-    }
+    crate::common::period::push_period(&mut qb, "opened_at", params.from.as_deref(), params.to.as_deref())?;
     if let Some(ref cid) = params.cashier_id {
         let cid = Uuid::parse_str(cid).map_err(|_| AppError::BadRequest("Invalid cashier_id".into()))?;
         qb.push(" AND cashier_id = ").push_bind(cid);

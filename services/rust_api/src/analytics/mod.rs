@@ -22,7 +22,7 @@ const VELOCITY_CTE: &str = r#"recent AS (
             FROM sale_items si
             JOIN sales s ON s.id = si.sale_id
             JOIN products p ON p.sku = si.sku
-            WHERE s.created_at >= now() - INTERVAL '30 days'
+            WHERE s.created_at >= now() - INTERVAL '30 days' AND s.payment_status <> 'REFUNDED'
             GROUP BY p.id
         )"#;
 
@@ -74,7 +74,7 @@ pub async fn velocity_report(
             p.name,
             c.name     AS category,
             p.stock_quantity,
-            COALESCE(r.units, 0)::float8 AS units_30d,
+            ROUND(COALESCE(r.units, 0)::numeric, 3)::float8 AS units_30d,
             ROUND((COALESCE(r.units, 0)::float8 / 30.0)::numeric, 3)::float8 AS avg_daily_units,
             CASE
                 WHEN COALESCE(r.units, 0) = 0                    THEN 'DEAD'

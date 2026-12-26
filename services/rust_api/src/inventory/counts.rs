@@ -249,11 +249,22 @@ pub async fn complete_count(
 ) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    ensure_open(pool, id).await?;
     let completed_by = Uuid::parse_str(&auth.claims.sub)
         .map_err(|_| AppError::BadRequest("Invalid user identity in token".into()))?;
 
     let mut tx = pool.begin().await?;
+
+    // Locking the session stops two people completing the same count.
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM stock_counts WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    match status.as_deref() {
+        Some("OPEN") => {}
+        Some(other) => return Err(AppError::Conflict(format!("Stock count is already {other}"))),
+        None => return Err(AppError::NotFound("Stock count not found".to_string())),
+    }
 
     // Items where a tally was entered and it differs from expectation.
     let variances: Vec<(Uuid, String, f64, f64)> = sqlx::query_as(
@@ -271,39 +282,15 @@ pub async fn complete_count(
     .fetch_all(&mut *tx)
     .await?;
 
-    for (product_id, _sku, expected, counted) in &variances {
-        let applied = sqlx::query_scalar::<_, f64>(
-            "UPDATE products SET stock_quantity = $1, updated_at = now() WHERE id = $2 RETURNING stock_quantity",
+    let mut updates: Vec<(Uuid, f64)> = Vec::with_capacity(variances.len());
+    for (product_id, sku, expected, counted) in &variances {
+        // Apply the *difference*, so sales made while counting are not undone.
+        let new_stock = super::fefo::adjust(
+            &mut tx, *product_id, counted - expected, "STOCK_COUNT", "STOCK_COUNT", id, Some(completed_by), None,
         )
-        .bind(counted)
-        .bind(product_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        if applied.is_none() {
-            continue; // product vanished mid-count; skip
-        }
-
-        sqlx::query(
-            r#"
-            INSERT INTO inventory_transactions
-                (product_id, transaction_type, reference_type, reference_id,
-                 quantity_change, quantity_before, quantity_after)
-            VALUES ($1, 'STOCK_COUNT', 'STOCK_COUNT', $2, $3, $4, $5)
-            "#,
-        )
-        .bind(product_id)
-        .bind(id)
-        .bind(*counted - *expected)
-        .bind(expected)
-        .bind(counted)
-        .execute(&mut *tx)
-        .await?;
-
-        publish(&state, "STOCK_UPDATED", json!({
-            "product_id": product_id,
-            "new_stock": counted,
-        }));
+        .await
+        .map_err(|e| AppError::Conflict(format!("{sku}: {e} — recount this item")))?;
+        updates.push((*product_id, new_stock));
     }
 
     sqlx::query(
@@ -316,9 +303,13 @@ pub async fn complete_count(
 
     tx.commit().await?;
 
+    for (product_id, new_stock) in updates {
+        publish(&state, "STOCK_UPDATED", json!({ "product_id": product_id, "new_stock": new_stock }));
+    }
+
     write_audit(
         pool,
-        Uuid::parse_str(&auth.claims.sub).ok(),
+        Some(completed_by),
         "STOCK_COUNT_COMPLETED",
         "stock_count",
         Some(id),

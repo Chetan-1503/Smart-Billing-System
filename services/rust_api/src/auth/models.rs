@@ -6,6 +6,9 @@ pub struct Claims {
     pub role: String,
     pub exp: usize,
     pub jti: String,
+    /// `access` or `refresh`.
+    #[serde(default)]
+    pub typ: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -19,6 +22,11 @@ pub struct RefreshRequest {
     pub refresh_token: String,
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct LogoutRequest {
+    pub refresh_token: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct TokenResponse {
     pub access_token: String,
@@ -27,4 +35,5 @@ pub struct TokenResponse {
     pub expires_at: String,
     pub role: String,
     pub username: String,
+    pub user_id: String,
 }

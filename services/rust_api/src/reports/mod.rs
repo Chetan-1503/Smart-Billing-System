@@ -18,6 +18,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/reports/inventory", get(inventory_report))
         .route("/reports/expiry", get(expiry_report))
         .route("/reports/profit", get(profit_report))
+        .route("/reports/gst", get(gst_report))
         .route("/reports/ledger", get(ledger_report))
         .route("/reports/batches", get(batches_report))
 }
@@ -53,9 +54,11 @@ pub struct InventoryReportRow {
 #[derive(Debug, Serialize, FromRow)]
 pub struct ProfitReportRow {
     pub period: String,
+    /// Shelf value of everything sold, GST included.
     pub gross_revenue: f64,
     pub total_discounts: f64,
     pub total_tax: f64,
+    /// What the shop keeps: after discounts and without GST.
     pub net_revenue: f64,
     pub cost_of_goods: f64,
     pub gross_profit: f64,
@@ -162,43 +165,54 @@ pub async fn profit_report(
 
     let rows = sqlx::query_as::<_, ProfitReportRow>(
         r#"
-        WITH grouped AS (
-            SELECT
-                TO_CHAR(s.created_at, 'YYYY-MM') AS period,
-                SUM(s.subtotal) AS gross_revenue,
-                SUM(s.discount_amount) AS total_discounts,
-                SUM(s.tax_amount) AS total_tax,
-                SUM(si.quantity * p.cost_price) AS cost_of_goods
+        WITH sold AS (
+            -- One row per bill. Joining bill totals to their lines would count
+            -- a three-item bill three times.
+            SELECT TO_CHAR(s.created_at, 'YYYY-MM') AS period,
+                   s.subtotal, s.discount_amount, s.tax_amount, s.grand_total,
+                   (SELECT COALESCE(SUM(si.quantity * COALESCE(si.unit_cost, p.cost_price, 0)), 0)
+                    FROM sale_items si LEFT JOIN products p ON p.sku = si.sku
+                    WHERE si.sale_id = s.id) AS cost
             FROM sales s
-            JOIN sale_items si ON si.sale_id = s.id
-            JOIN products p ON p.sku = si.sku
-            WHERE ($1::date IS NULL OR s.created_at >= $1::date)
-              AND ($2::date IS NULL OR s.created_at <= ($2::date + INTERVAL '1 day'))
-            GROUP BY TO_CHAR(s.created_at, 'YYYY-MM')
+            WHERE s.payment_status <> 'REFUNDED'
+              AND ($1::date IS NULL OR s.created_at >= $1::date)
+              AND ($2::date IS NULL OR s.created_at < $2::date + INTERVAL '1 day')
         ),
-        expenses_by_month AS (
-            SELECT
-                TO_CHAR(expense_date, 'YYYY-MM') AS period,
-                SUM(amount) AS operating_expenses
-            FROM expenses
+        returned AS (
+            -- Returns count in the month the goods came back.
+            SELECT TO_CHAR(r.created_at, 'YYYY-MM') AS period,
+                   r.grand_total, r.tax_refund,
+                   (SELECT COALESCE(SUM(ri.quantity * COALESCE(si.unit_cost, p.cost_price, 0)), 0)
+                    FROM return_items ri
+                    LEFT JOIN sale_items si ON si.id = ri.original_sale_item_id
+                    LEFT JOIN products p ON p.id = ri.product_id
+                    WHERE ri.return_id = r.id) AS cost
+            FROM returns r
+            WHERE ($1::date IS NULL OR r.created_at >= $1::date)
+              AND ($2::date IS NULL OR r.created_at < $2::date + INTERVAL '1 day')
+        ),
+        entries AS (
+            SELECT period, subtotal AS gross, discount_amount AS discount, tax_amount AS tax,
+                   grand_total - tax_amount AS net, cost, 0::float8 AS expense FROM sold
+            UNION ALL
+            SELECT period, -grand_total, 0, -tax_refund, -(grand_total - tax_refund), -cost, 0 FROM returned
+            UNION ALL
+            SELECT TO_CHAR(expense_date, 'YYYY-MM'), 0, 0, 0, 0, 0, amount FROM expenses
             WHERE ($1::date IS NULL OR expense_date >= $1::date)
               AND ($2::date IS NULL OR expense_date <= $2::date)
-            GROUP BY TO_CHAR(expense_date, 'YYYY-MM')
         )
-        SELECT
-            g.period,
-            g.gross_revenue,
-            g.total_discounts,
-            g.total_tax,
-            g.gross_revenue - g.total_discounts + g.total_tax AS net_revenue,
-            g.cost_of_goods,
-            (g.gross_revenue - g.total_discounts + g.total_tax) - g.cost_of_goods AS gross_profit,
-            COALESCE(e.operating_expenses, 0) AS operating_expenses,
-            (g.gross_revenue - g.total_discounts + g.total_tax) - g.cost_of_goods
-                - COALESCE(e.operating_expenses, 0) AS net_profit
-        FROM grouped g
-        LEFT JOIN expenses_by_month e ON e.period = g.period
-        ORDER BY g.period DESC
+        SELECT period,
+               SUM(gross)    AS gross_revenue,
+               SUM(discount) AS total_discounts,
+               SUM(tax)      AS total_tax,
+               SUM(net)      AS net_revenue,
+               SUM(cost)     AS cost_of_goods,
+               SUM(net) - SUM(cost) AS gross_profit,
+               SUM(expense)  AS operating_expenses,
+               SUM(net) - SUM(cost) - SUM(expense) AS net_profit
+        FROM entries
+        GROUP BY period
+        ORDER BY period DESC
         LIMIT $3
         "#,
     )
@@ -212,12 +226,78 @@ pub async fn profit_report(
 }
 
 #[derive(Debug, Serialize, FromRow)]
+pub struct GstReportRow {
+    pub gst_rate: f64,
+    pub hsn_code: String,
+    pub quantity: f64,
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub total_tax: f64,
+    pub invoice_value: f64,
+}
+
+/// Sales by GST rate and HSN code, net of returns — the figures a small
+/// retailer needs for the B2C and HSN tables of GSTR-1.
+pub async fn gst_report(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<DateRangeQuery>,
+) -> Result<Json<ApiResponse<Vec<GstReportRow>>>, AppError> {
+    let pool = require_pool(&state.pool)?;
+
+    let rows = sqlx::query_as::<_, GstReportRow>(
+        r#"
+        WITH lines AS (
+            SELECT si.gst_rate, si.sku, si.quantity, si.line_total
+            FROM sale_items si JOIN sales s ON s.id = si.sale_id
+            WHERE s.payment_status <> 'REFUNDED'
+              AND ($1::date IS NULL OR s.created_at >= $1::date)
+              AND ($2::date IS NULL OR s.created_at < $2::date + INTERVAL '1 day')
+            UNION ALL
+            SELECT si.gst_rate, si.sku, -ri.quantity, -ri.line_total
+            FROM return_items ri
+            JOIN returns r ON r.id = ri.return_id
+            JOIN sale_items si ON si.id = ri.original_sale_item_id
+            WHERE ($1::date IS NULL OR r.created_at >= $1::date)
+              AND ($2::date IS NULL OR r.created_at < $2::date + INTERVAL '1 day')
+        ),
+        split AS (
+            -- Round per line, exactly like the bill the customer received.
+            SELECT l.gst_rate, COALESCE(NULLIF(p.hsn_code, ''), 'Not set') AS hsn_code, l.quantity, l.line_total,
+                   ROUND((l.line_total / (1 + l.gst_rate / 100))::numeric, 2)::float8 AS taxable
+            FROM lines l LEFT JOIN products p ON p.sku = l.sku
+        ),
+        taxed AS (
+            -- An odd paisa goes to CGST, as on the bill.
+            SELECT *, (TRUNC(ROUND(((line_total - taxable) * 100)::numeric) / 2) / 100)::float8 AS sgst FROM split
+        )
+        SELECT gst_rate, hsn_code,
+               SUM(quantity) AS quantity,
+               ROUND(SUM(taxable)::numeric, 2)::float8 AS taxable_value,
+               ROUND(SUM(line_total - taxable - sgst)::numeric, 2)::float8 AS cgst,
+               ROUND(SUM(sgst)::numeric, 2)::float8 AS sgst,
+               ROUND(SUM(line_total - taxable)::numeric, 2)::float8 AS total_tax,
+               ROUND(SUM(line_total)::numeric, 2)::float8 AS invoice_value
+        FROM taxed
+        GROUP BY gst_rate, hsn_code
+        ORDER BY gst_rate, hsn_code
+        "#,
+    )
+    .bind(&params.from)
+    .bind(&params.to)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(ApiResponse::list(rows))
+}
+
+#[derive(Debug, Serialize, FromRow)]
 pub struct LedgerReportRow {
     pub id: uuid::Uuid,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub transaction_type: String,
     pub reference_type: String,
-    pub reference_id: uuid::Uuid,
+    pub reference_id: Option<uuid::Uuid>,
     pub product_id: Option<uuid::Uuid>,
     pub sku: String,
     pub product_name: String,

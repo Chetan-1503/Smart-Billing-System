@@ -78,6 +78,15 @@ impl IntoResponse for AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(err: sqlx::Error) -> Self {
+        // Mistakes in the request, not in the server.
+        if let Some(db) = err.as_database_error() {
+            if db.is_unique_violation() {
+                return Self::Conflict("That number, code or name is already in use".to_string());
+            }
+            if db.is_foreign_key_violation() {
+                return Self::BadRequest("The request refers to a record that does not exist".to_string());
+            }
+        }
         tracing::error!("Database error: {:?}", err);
         Self::Internal(format!("Database error: {}", err))
     }

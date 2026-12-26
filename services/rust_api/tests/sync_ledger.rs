@@ -66,21 +66,22 @@ async fn supplier_ledger_and_payment_status() {
     // Pay off the full amount -> payment_status flips to PAID, ledger records a PAYMENT credit.
     let _ = record_supplier_payment(
         state_of(&state),
+        common::auth_for(cashier, "MANAGER"),
         Path(supplier),
         Json(RecordSupplierPaymentRequest {
             amount: 590.0,
             payment_method: Some("CASH".to_string()),
             purchase_id: Some(purchase.purchase.id),
             reference: None,
-            recorded_by: Some(cashier),
         }),
     )
     .await
     .expect("supplier payment");
 
     let pay_tx: (String, bigdecimal::BigDecimal) = sqlx::query_as(
-        "SELECT transaction_type, amount FROM supplier_transactions WHERE reference_type = 'SUPPLIER_PAYMENT'",
+        "SELECT transaction_type, amount FROM supplier_transactions WHERE reference_type = 'SUPPLIER_PAYMENT' AND supplier_id = $1",
     )
+    .bind(supplier)
     .fetch_one(&pool)
     .await
     .expect("payment ledger row");
@@ -117,10 +118,10 @@ async fn credit_sale_posts_customer_ledger() {
 
     let _ = create_sale(
         state_of(&state),
+        common::auth_for(cashier, "CASHIER"),
         Json(CreateSaleRequest {
             bill_no: format!("BILL-{}", uuid::Uuid::new_v4().simple()),
             counter_id: "C1".to_string(),
-            cashier_id: cashier,
             customer_name: Some("Credit Customer".to_string()),
             customer_phone: None,
             customer_id: Some(customer),
@@ -134,7 +135,6 @@ async fn credit_sale_posts_customer_ledger() {
                 product_name: "Item".to_string(),
                 quantity: 2.0,
                 unit_price: 100.0,
-                gst_rate: Some(0.0),
                 discount_amount: None,
             }],
         }),
@@ -150,8 +150,9 @@ async fn credit_sale_posts_customer_ledger() {
     assert!((common::to_f64(balance) - 200.0).abs() < 0.01, "receivable should be 200");
 
     let (tx_type, amount, balance_after): (String, f64, f64) = sqlx::query_as(
-        "SELECT transaction_type, amount, balance_after FROM customer_transactions WHERE reference_type = 'SALE' AND reference_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",
+        "SELECT transaction_type, amount, balance_after FROM customer_transactions WHERE customer_id = $1",
     )
+    .bind(customer)
     .fetch_one(&pool)
     .await
     .expect("customer ledger");
@@ -170,7 +171,8 @@ async fn sync_pushes_are_idempotent_and_stock_adjustments_apply_deltas() {
 
     let store = common::make_store(&pool).await;
     let (product_id, _sku) = common::make_product(&pool, 10.0).await;
-    let _ = store;
+    let cashier = common::make_cashier(&pool, store).await;
+    let actor = rust_api::sync::engine::Actor { user_id: cashier, can_adjust_stock: true };
 
     let event_id = format!("EVT-{}", uuid::Uuid::new_v4().simple());
     let payload = json!({
@@ -189,13 +191,13 @@ async fn sync_pushes_are_idempotent_and_stock_adjustments_apply_deltas() {
     }];
 
     let SyncIngestResult { processed, skipped_duplicates, .. } =
-        process_sync_envelope(&state, envelope.clone()).await.expect("push once");
+        process_sync_envelope(&state, envelope.clone(), actor).await.expect("push once");
     assert_eq!(processed, 1);
     assert_eq!(skipped_duplicates, 0);
 
     // Re-sending the identical event is skipped (idempotency).
     let SyncIngestResult { processed, skipped_duplicates, .. } =
-        process_sync_envelope(&state, envelope).await.expect("push twice");
+        process_sync_envelope(&state, envelope, actor).await.expect("push twice");
     assert_eq!(processed, 0);
     assert_eq!(skipped_duplicates, 1);
 

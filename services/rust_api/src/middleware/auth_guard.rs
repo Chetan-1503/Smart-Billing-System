@@ -1,5 +1,5 @@
 use axum::extract::{FromRef, FromRequestParts, State};
-use axum::http::request::Parts;
+use axum::http::{header, request::Parts, HeaderMap};
 use jsonwebtoken::{decode, DecodingKey, Validation};
 use std::sync::Arc;
 
@@ -20,6 +20,13 @@ pub struct AuthUser {
     pub claims: Claims,
 }
 
+impl AuthUser {
+    pub fn user_id(&self) -> Result<uuid::Uuid, AppError> {
+        uuid::Uuid::parse_str(&self.claims.sub)
+            .map_err(|_| AppError::Unauthorized("Invalid user identity in token".to_string()))
+    }
+}
+
 impl<S> FromRequestParts<S> for AuthUser
 where
     S: Send + Sync,
@@ -34,29 +41,32 @@ where
                 .await
                 .map_err(|_| AppError::Internal("Failed to extract app state".to_string()))?;
 
-        // Get Authorization header
-        let auth_header = parts
-            .headers
-            .get("Authorization")
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| AppError::Unauthorized("Missing Authorization header".to_string()))?;
+        let token = bearer_token(&parts.headers)
+            .ok_or_else(|| AppError::Unauthorized("Missing bearer token".to_string()))?;
 
-        // Extract Bearer token
-        let token = auth_header
-            .strip_prefix("Bearer ")
-            .ok_or_else(|| AppError::Unauthorized("Invalid Authorization header format".to_string()))?;
-
-        // Decode and validate JWT
-        let token_data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(app_state.config.jwt_secret.as_bytes()),
-            &Validation::default(),
-        )
-        .map_err(|e| AppError::Unauthorized(format!("Invalid token: {}", e)))?;
-
-        Ok(AuthUser {
-            claims: token_data.claims,
-        })
+        Ok(AuthUser { claims: verify_access(&token, &app_state.config.jwt_secret)? })
     }
 }
 
+/// Browsers cannot set headers on a WebSocket, so `/ws` clients pass the token
+/// as a second sub-protocol: `new WebSocket(url, ['bearer', token])`.
+pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let text = |name| headers.get(name).and_then(|v: &axum::http::HeaderValue| v.to_str().ok());
+    if let Some(token) = text(header::AUTHORIZATION).and_then(|v| v.strip_prefix("Bearer ")) {
+        return Some(token.to_string());
+    }
+    let (scheme, token) = text(header::SEC_WEBSOCKET_PROTOCOL)?.split_once(',')?;
+    (scheme.trim() == "bearer").then(|| token.trim().to_string())
+}
+
+/// Decode a token and insist it is an *access* token: a stolen 30-day refresh
+/// token must not work as a login.
+pub fn verify_access(token: &str, secret: &str) -> Result<Claims, AppError> {
+    let claims = decode::<Claims>(token, &DecodingKey::from_secret(secret.as_bytes()), &Validation::default())
+        .map_err(|e| AppError::Unauthorized(format!("Invalid token: {e}")))?
+        .claims;
+    if claims.typ != "access" {
+        return Err(AppError::Unauthorized("Not an access token".to_string()));
+    }
+    Ok(claims)
+}

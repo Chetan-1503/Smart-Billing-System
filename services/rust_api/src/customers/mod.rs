@@ -47,6 +47,7 @@ pub struct CreateCustomerRequest {
     pub email: Option<String>,
     pub address: Option<String>,
     pub gstin: Option<String>,
+    pub credit_limit: Option<f64>,
 }
 
 const CUSTOMER_COLUMNS: &str =
@@ -89,12 +90,12 @@ pub async fn create_customer(
 ) -> Result<Json<ApiResponse<Customer>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    let code = format!("CUS-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+    let code = format!("CUS-{}", &Uuid::new_v4().simple().to_string()[..8].to_uppercase());
 
     let customer = sqlx::query_as::<_, Customer>(&format!(
         r#"
-        INSERT INTO customers (code, name, phone, email, address, gstin, is_active)
-        VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+        INSERT INTO customers (code, name, phone, email, address, gstin, credit_limit, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::float8::numeric, TRUE)
         RETURNING {CUSTOMER_COLUMNS}
         "#
     ))
@@ -104,6 +105,7 @@ pub async fn create_customer(
     .bind(&req.email)
     .bind(&req.address)
     .bind(&req.gstin)
+    .bind(req.credit_limit)
     .fetch_one(pool)
     .await?;
 
@@ -147,6 +149,8 @@ pub async fn list_customer_transactions(
 #[derive(Debug, Deserialize)]
 pub struct RecordCustomerPaymentRequest {
     pub amount: f64,
+    /// CASH (default), UPI or CARD. Cash is added to the open register shift.
+    pub payment_method: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -162,6 +166,10 @@ pub async fn record_customer_payment(
     if req.amount <= 0.0 {
         return Err(AppError::BadRequest("Payment amount must be positive".to_string()));
     }
+    let method = req.payment_method.as_deref().unwrap_or("CASH").to_uppercase();
+    if !["CASH", "UPI", "CARD"].contains(&method.as_str()) {
+        return Err(AppError::BadRequest(format!("Unknown payment method: {method}")));
+    }
 
     let mut tx = pool.begin().await?;
 
@@ -175,7 +183,7 @@ pub async fn record_customer_payment(
 
     // Reduce the customer's receivable and return the new balance.
     let new_balance: f64 =
-        sqlx::query_scalar("UPDATE customers SET balance = GREATEST(0, balance - $1), updated_at = now() WHERE id = $2 RETURNING balance::float8")
+        sqlx::query_scalar("UPDATE customers SET balance = balance - $1::float8::numeric, updated_at = now() WHERE id = $2 RETURNING balance::float8")
             .bind(req.amount)
             .bind(customer_id)
             .fetch_one(&mut *tx)
@@ -183,8 +191,8 @@ pub async fn record_customer_payment(
 
     let txn = sqlx::query_as::<_, CustomerTransaction>(
         r#"
-        INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, notes, created_by)
-        VALUES ($1, 'PAYMENT', -$2, $3, 'MANUAL', $4, $5)
+        INSERT INTO customer_transactions (customer_id, transaction_type, amount, balance_after, reference_type, notes, created_by, payment_method)
+        VALUES ($1, 'PAYMENT', -$2, $3, 'MANUAL', $4, $5, $6)
         RETURNING id, customer_id, transaction_type, amount, balance_after, reference_type, reference_id, notes, created_at
         "#,
     )
@@ -193,6 +201,7 @@ pub async fn record_customer_payment(
     .bind(new_balance)
     .bind(&req.notes)
     .bind(user)
+    .bind(&method)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -232,7 +241,7 @@ pub async fn record_customer_adjustment(
 
     // Positive adjustment increases the receivable; negative reduces it.
     let new_balance: f64 = sqlx::query_scalar(
-        "UPDATE customers SET balance = GREATEST(0, balance + $1), updated_at = now() WHERE id = $2 RETURNING balance::float8",
+        "UPDATE customers SET balance = balance + $1::float8::numeric, updated_at = now() WHERE id = $2 RETURNING balance::float8",
     )
     .bind(req.amount)
     .bind(customer_id)
@@ -266,6 +275,7 @@ pub struct UpdateCustomerRequest {
     pub email: Option<String>,
     pub address: Option<String>,
     pub gstin: Option<String>,
+    pub credit_limit: Option<f64>,
 }
 
 pub async fn update_customer(
@@ -275,7 +285,7 @@ pub async fn update_customer(
 ) -> Result<Json<ApiResponse<Customer>>, AppError> {
     let pool = require_pool(&state.pool)?;
     let row = sqlx::query_as::<_, Customer>(&format!(
-        r#"UPDATE customers SET name = COALESCE($2, name), phone = COALESCE($3, phone), email = COALESCE($4, email), address = COALESCE($5, address), gstin = COALESCE($6, gstin), updated_at = now() WHERE id = $1 RETURNING {CUSTOMER_COLUMNS}"#
+        r#"UPDATE customers SET name = COALESCE($2, name), phone = COALESCE($3, phone), email = COALESCE($4, email), address = COALESCE($5, address), gstin = COALESCE($6, gstin), credit_limit = COALESCE($7::float8::numeric, credit_limit), updated_at = now() WHERE id = $1 RETURNING {CUSTOMER_COLUMNS}"#
     ))
     .bind(id)
     .bind(&req.name)
@@ -283,6 +293,7 @@ pub async fn update_customer(
     .bind(&req.email)
     .bind(&req.address)
     .bind(&req.gstin)
+    .bind(req.credit_limit)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound("Customer not found".to_string()))?;

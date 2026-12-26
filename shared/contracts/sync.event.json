@@ -3,105 +3,361 @@
   "title": "Sync protocol",
   "description": "Offline-first sync: clients push typed events, the server applies them exactly once (idempotent by event_id), diagnostics + retry are exposed for hard failures.",
   "endpoints": {
-    "push": { "method": "POST", "path": "/sync/push", "body": "{ events: SyncEvent[] }", "response": "SyncIngestResult" },
-    "pull": { "method": "GET", "path": "/sync/pull?device_id=&limit=", "response": "SyncLogEntry[]" },
-    "status": { "method": "GET", "path": "/sync/status", "response": "SyncStatus" },
-    "list": { "method": "GET", "path": "/sync/events?device_id=&limit=", "response": "SyncLogEntry[]" },
-    "retry": { "method": "POST", "path": "/sync/events/{id}/retry", "response": "SyncLogEntry | 409 still-in-flight" }
+    "push": {
+      "method": "POST",
+      "path": "/sync/push",
+      "body": "{ events: SyncEvent[] }",
+      "response": "SyncIngestResult"
+    },
+    "pull": {
+      "method": "GET",
+      "path": "/sync/pull?device_id=&limit=",
+      "response": "SyncLogEntry[]"
+    },
+    "status": {
+      "method": "GET",
+      "path": "/sync/status",
+      "response": "SyncStatus"
+    },
+    "list": {
+      "method": "GET",
+      "path": "/sync/events?device_id=&limit=",
+      "response": "SyncLogEntry[]"
+    },
+    "retry": {
+      "method": "POST",
+      "path": "/sync/events/{id}/retry",
+      "response": "SyncLogEntry | 409 still-in-flight"
+    }
   },
   "SyncEvent": {
     "type": "object",
-    "required": ["event_id", "device_id", "event_type", "payload", "occurred_at"],
+    "required": [
+      "event_id",
+      "device_id",
+      "event_type",
+      "payload",
+      "occurred_at"
+    ],
     "properties": {
-      "event_id": { "type": "string", "description": "Globally unique (client-generated GUID). Idempotency key." },
-      "device_id": { "type": "string", "description": "POS terminal / mobile device identifier." },
-      "event_type": { "enum": ["SALE_CREATED", "DIRECT_RETURN", "STOCK_ADJUSTED"] },
-      "payload": { "type": "object" },
-      "occurred_at": { "type": "string", "format": "date-time", "description": "RFC3339; used as event time on push." }
+      "event_id": {
+        "type": "string",
+        "description": "Globally unique (client-generated GUID). Idempotency key."
+      },
+      "device_id": {
+        "type": "string",
+        "description": "POS terminal / mobile device identifier."
+      },
+      "event_type": {
+        "enum": [
+          "SALE_CREATED",
+          "DIRECT_RETURN",
+          "STOCK_ADJUSTED",
+          "INVENTORY_SCANNED"
+        ]
+      },
+      "payload": {
+        "type": "object"
+      },
+      "occurred_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "RFC3339; used as event time on push."
+      }
     }
   },
   "SyncIngestResult": {
     "type": "object",
-    "required": ["accepted", "processed", "skipped_duplicates", "status"],
+    "required": [
+      "accepted",
+      "processed",
+      "skipped_duplicates",
+      "status",
+      "failed",
+      "results"
+    ],
     "properties": {
-      "accepted": { "type": "integer" },
-      "processed": { "type": "integer" },
-      "skipped_duplicates": { "type": "integer" },
-      "status": { "type": "string" }
+      "accepted": {
+        "type": "integer"
+      },
+      "processed": {
+        "type": "integer"
+      },
+      "skipped_duplicates": {
+        "type": "integer"
+      },
+      "status": {
+        "enum": [
+          "success",
+          "partial"
+        ],
+        "description": "partial: at least one event failed; see results"
+      },
+      "failed": {
+        "type": "integer"
+      },
+      "results": {
+        "type": "array",
+        "description": "One entry per event. A client may drop an event only when its own entry says processed or duplicate.",
+        "items": {
+          "type": "object",
+          "required": [
+            "event_id",
+            "status"
+          ],
+          "properties": {
+            "event_id": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "processed",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "error": {
+              "type": "string"
+            }
+          }
+        }
+      }
     }
   },
   "SyncLogEntry": {
     "type": "object",
-    "required": ["id", "event_type", "device_id", "aggregate_type", "aggregate_id", "occurred_at", "status", "retry_count"],
+    "required": [
+      "id",
+      "event_type",
+      "device_id",
+      "aggregate_type",
+      "aggregate_id",
+      "occurred_at",
+      "status",
+      "retry_count"
+    ],
     "properties": {
-      "id": { "type": "string", "format": "uuid" },
-      "event_type": { "$ref": "#/SyncEvent/properties/event_type" },
-      "device_id": { "type": "string" },
-      "aggregate_type": { "enum": ["SALE", "RETURN", "INVENTORY"] },
-      "aggregate_id": { "type": "string", "description": "The client event_id (idempotency key)." },
-      "occurred_at": { "type": "string", "format": "date-time" },
-      "status": { "enum": ["pending", "processed", "failed"] },
-      "error_detail": { "type": ["string", "null"] },
-      "retry_count": { "type": "integer" },
-      "processed_at": { "type": ["string", "null"], "format": "date-time" }
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "event_type": {
+        "$ref": "#/SyncEvent/properties/event_type"
+      },
+      "device_id": {
+        "type": "string"
+      },
+      "aggregate_type": {
+        "enum": [
+          "SALE",
+          "RETURN",
+          "INVENTORY"
+        ]
+      },
+      "aggregate_id": {
+        "type": "string",
+        "description": "The client event_id (idempotency key)."
+      },
+      "occurred_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "status": {
+        "enum": [
+          "pending",
+          "processed",
+          "failed"
+        ]
+      },
+      "error_detail": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "retry_count": {
+        "type": "integer"
+      },
+      "processed_at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
     }
   },
   "SyncStatus": {
     "type": "object",
-    "required": ["pending", "processed", "failed"],
+    "required": [
+      "pending",
+      "processed",
+      "failed"
+    ],
     "properties": {
-      "pending": { "type": "integer" },
-      "processed": { "type": "integer" },
-      "failed": { "type": "integer" }
+      "pending": {
+        "type": "integer"
+      },
+      "processed": {
+        "type": "integer"
+      },
+      "failed": {
+        "type": "integer"
+      }
     }
   },
   "payloads.SALE_CREATED": {
-    "description": "Ledger-accurate offline sale; server re-runs totals from line items so no double-accounting.",
+    "description": "A bill printed offline. The goods have left the shop, so it is always recorded; shortages, price differences and exceeded credit limits are written to the audit log.",
     "properties": {
-      "event_id": { "type": "string" },
-      "bill_no": { "type": "string" },
-      "counter_id": { "type": "string" },
-      "cashier_id": { "type": "string", "format": "uuid" },
-      "customer_name": { "type": ["string", "null"] },
-      "customer_phone": { "type": ["string", "null"] },
-      "discount_amount": { "type": ["number", "null"] },
-      "payment_method": { "type": ["string", "null"] },
-      "payment_split": { "type": ["object", "null"], "description": "{ cash: number, upi: number, card: number, credit: number }" },
+      "bill_no": {
+        "type": "string"
+      },
+      "cashier_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "customer_name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "customer_phone": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "discount_amount": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "payment_method": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "payment_split": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "{ cash: number, upi: number, card: number, credit: number }"
+      },
       "items": {
         "type": "array",
         "items": {
           "type": "object",
-          "required": ["sku", "quantity", "unit_price", "line_total"],
+          "required": [
+            "sku",
+            "quantity",
+            "unit_price",
+            "line_total"
+          ],
           "properties": {
-            "sku": { "type": "string" },
-            "quantity": { "type": "number" },
-            "unit_price": { "type": "number" },
-            "gst_rate": { "type": ["number", "null"] },
-            "line_total": { "type": "number" }
+            "sku": {
+              "type": "string"
+            },
+            "quantity": {
+              "type": "number"
+            },
+            "unit_price": {
+              "type": "number"
+            },
+            "gst_rate": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "line_total": {
+              "type": "number"
+            }
           }
         }
+      },
+      "device_id": {
+        "type": "string",
+        "description": "Till code, for example P01"
+      },
+      "customer_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "subtotal": {
+        "type": "number"
+      },
+      "taxable_amount": {
+        "type": "number"
+      },
+      "cgst_amount": {
+        "type": "number"
+      },
+      "sgst_amount": {
+        "type": "number"
+      },
+      "grand_total": {
+        "type": "number"
       }
     }
   },
   "payloads.DIRECT_RETURN": {
     "description": "Return with no matching online sale; also marks the sale refunded when original_bill_no matches.",
     "properties": {
-      "event_id": { "type": "string" },
-      "sku": { "type": "string" },
-      "quantity": { "type": "number" },
-      "original_bill_no": { "type": ["string", "null"] },
-      "reason": { "type": ["string", "null"] }
+      "event_id": {
+        "type": "string"
+      },
+      "sku": {
+        "type": "string"
+      },
+      "quantity": {
+        "type": "number"
+      },
+      "original_bill_no": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
     }
   },
   "payloads.STOCK_ADJUSTED": {
-    "description": "Signed stock delta read from the physical count — applied additively on the server (never last-write-wins).",
+    "description": "Signed stock delta read from the physical count — applied additively on the server (never last-write-wins). The signed-in user is recorded and needs STOCK_ADJUST.",
     "properties": {
-      "event_id": { "type": "string" },
-      "product_id": { "type": "string", "format": "uuid" },
-      "adjustment_qty": { "type": "number", "description": "Signed delta; non-zero." },
-      "reason": { "type": "string", "description": "COUNT_DIFFERENCE, DAMAGED, etc." },
-      "adjustment_id": { "type": ["string", "null"], "format": "uuid" },
-      "adjusted_by": { "type": ["string", "null"], "format": "uuid" }
+      "event_id": {
+        "type": "string"
+      },
+      "product_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "adjustment_qty": {
+        "type": "number",
+        "description": "Signed delta; non-zero."
+      },
+      "reason": {
+        "type": "string",
+        "description": "COUNT_DIFFERENCE, DAMAGED, etc."
+      },
+      "adjustment_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      }
     }
   },
   "invariants": [

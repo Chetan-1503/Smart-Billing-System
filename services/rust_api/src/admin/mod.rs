@@ -31,11 +31,15 @@ fn backups_dir() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from("backups"))
 }
 
+/// Path of a PostgreSQL command-line tool: `PG_BIN_PATH` if set, the default
+/// Windows install otherwise, and plain `PATH` lookup on other systems.
 fn pg_bin(name: &str) -> PathBuf {
-    let exe = std::env::var("PG_BIN_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files\PostgreSQL\18\bin"));
-    exe.join(name)
+    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    match std::env::var("PG_BIN_PATH") {
+        Ok(dir) => PathBuf::from(dir).join(exe),
+        Err(_) if cfg!(windows) => PathBuf::from(r"C:\Program Files\PostgreSQL\18\bin").join(exe),
+        Err(_) => PathBuf::from(exe),
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -133,7 +137,7 @@ pub async fn create_backup(
     let filename = format!("smart_billing_{stamp}.dump");
     let out_path = dir.join(&filename);
 
-    let status = tokio::process::Command::new(pg_bin("pg_dump.exe"))
+    let status = tokio::process::Command::new(pg_bin("pg_dump"))
         .arg("--format=custom")
         .arg("--no-owner")
         .arg(format!("--host={}", target.host))
@@ -204,7 +208,7 @@ pub async fn restore_backup(
 
     let target = parse_target(&state.config.database_url)?;
 
-    let status = tokio::process::Command::new(pg_bin("pg_restore.exe"))
+    let status = tokio::process::Command::new(pg_bin("pg_restore"))
         .arg("--clean")
         .arg("--if-exists")
         .arg("--no-owner")
@@ -270,7 +274,7 @@ pub async fn verify_backup(
     .map_err(|e| AppError::Internal(format!("Backup hashing task failed: {e}")))?
     .map_err(|e| AppError::Internal(format!("Backup hash failed: {e}")))?;
 
-    let toc = tokio::process::Command::new(pg_bin("pg_restore.exe"))
+    let toc = tokio::process::Command::new(pg_bin("pg_restore"))
         .arg("--list")
         .arg(&path)
         .output()

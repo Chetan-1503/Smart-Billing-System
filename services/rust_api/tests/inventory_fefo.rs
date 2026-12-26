@@ -112,10 +112,10 @@ async fn cancel_sale_restores_exact_batch_lanes() {
 
     let sale = create_sale(
         State(state.clone()),
+        common::auth_for(cashier, "CASHIER"),
         Json(CreateSaleRequest {
             bill_no: format!("BILL-{}", Uuid::new_v4().simple()),
             counter_id: "C1".to_string(),
-            cashier_id: cashier,
             customer_name: None,
             customer_phone: None,
             customer_id: None,
@@ -129,7 +129,6 @@ async fn cancel_sale_restores_exact_batch_lanes() {
                 product_name: "Item".to_string(),
                 quantity: 5.0,
                 unit_price: 100.0,
-                gst_rate: Some(18.0),
                 discount_amount: None,
             }],
         }),
@@ -143,7 +142,7 @@ async fn cancel_sale_restores_exact_batch_lanes() {
     assert!((batch_qty(&pool, lane).await - 15.0).abs() < 1e-6);
 
     let sale_id = sale.sale.id;
-    let _ = cancel_sale(State(state.clone()), Path(sale_id))
+    let _ = cancel_sale(State(state.clone()), common::auth_for(cashier, "MANAGER"), Path(sale_id))
         .await
         .expect("cancel sale");
 

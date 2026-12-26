@@ -1,54 +1,28 @@
-mod audit;
-mod admin;
-mod ai;
-mod analytics;
-mod auth;
-mod barcodes;
-mod billing;
-mod common;
-mod config;
-mod customers;
-mod database;
-mod expenses;
-mod inventory;
-mod master_data;
-mod middleware;
-mod payments;
-mod products;
-mod purchase_returns;
-mod purchases;
-mod realtime;
-mod registers;
-mod reports;
-mod returns;
-mod suppliers;
-mod sync;
-mod users;
-
-use axum::{routing::get, Json, Router};
+use axum::{extract::State, http::StatusCode, routing::get, Json, Router};
 use std::{net::SocketAddr, sync::Arc};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 
-use config::{AppConfig, AppState};
-use database::pool::create_pool;
+use rust_api::config::{AppConfig, AppState};
+use rust_api::database::{migrate, pool::create_pool};
+use rust_api::*;
 
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
 
     let config = AppConfig::from_env();
 
-    if config.jwt_secret == "dev-secret-key-change-in-production" {
-        tracing::warn!("JWT_SECRET is using the default development value — set a strong JWT_SECRET before deploying!");
-    }
-
     let server_port = config.server_port;
     let server_host = config.server_host.clone();
     let config_store_name = config.store_name.clone();
-    let config_redis_url = config.redis_url.clone();
-    let pool = create_pool(&config.database_url).await;
+    let pool = create_pool(&config.database_url, &config.time_zone).await;
+    if let Some(pool) = &pool {
+        migrate::run(pool).await.expect("Database migration failed");
+    }
 
     let (events, _) =
         tokio::sync::broadcast::channel::<String>(realtime::EVENT_CHANNEL_CAPACITY);
@@ -98,10 +72,10 @@ async fn main() {
         .merge(ai::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
-            crate::middleware::rbac::rbac_guard,
+            middleware::rbac::rbac_guard,
         ))
         .layer(axum::middleware::from_fn(
-            crate::middleware::rate_limit::security_headers,
+            middleware::rate_limit::security_headers,
         ))
         .layer(cors)
         .with_state(state);
@@ -114,7 +88,6 @@ async fn main() {
         config_store_name,
         addr
     );
-    tracing::debug!("Redis configured at {} (realtime currently in-process)", config_redis_url);
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -125,6 +98,11 @@ async fn main() {
         .expect("Rust API Axum server failed to run");
 }
 
-async fn health() -> Json<serde_json::Value> {
-    Json(serde_json::json!({"status": "ok", "service": "rust_api"}))
+async fn health(State(state): State<Arc<AppState>>) -> (StatusCode, Json<serde_json::Value>) {
+    let database = match &state.pool {
+        Some(pool) => sqlx::query("SELECT 1").execute(pool).await.is_ok(),
+        None => false,
+    };
+    let (code, status) = if database { (StatusCode::OK, "ok") } else { (StatusCode::SERVICE_UNAVAILABLE, "degraded") };
+    (code, Json(serde_json::json!({ "status": status, "service": "rust_api", "database": database })))
 }

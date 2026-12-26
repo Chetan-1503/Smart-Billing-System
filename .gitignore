@@ -56,3 +56,4 @@ Thumbs.db
 # Ops artifacts
 backups/
 logs/
+.jwt_secret

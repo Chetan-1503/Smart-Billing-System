@@ -86,7 +86,7 @@ pub async fn create_supplier(
 ) -> Result<Json<ApiResponse<Supplier>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
-    let code = format!("SUP-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+    let code = format!("SUP-{}", &Uuid::new_v4().simple().to_string()[..8].to_uppercase());
 
     let supplier = sqlx::query_as::<_, Supplier>(&format!(
         r#"
@@ -126,15 +126,16 @@ pub struct RecordSupplierPaymentRequest {
     pub payment_method: Option<String>,
     pub purchase_id: Option<Uuid>,
     pub reference: Option<String>,
-    pub recorded_by: Option<Uuid>,
 }
 
 pub async fn record_supplier_payment(
     State(state): State<Arc<AppState>>,
+    auth: crate::middleware::auth_guard::AuthUser,
     Path(supplier_id): Path<Uuid>,
     Json(req): Json<RecordSupplierPaymentRequest>,
 ) -> Result<Json<ApiResponse<SupplierPayment>>, AppError> {
     let pool = require_pool(&state.pool)?;
+    let user = auth.user_id()?;
 
     if req.amount <= 0.0 {
         return Err(AppError::BadRequest("Payment amount must be positive".to_string()));
@@ -166,7 +167,7 @@ pub async fn record_supplier_payment(
     .bind(req.amount)
     .bind(req.payment_method.clone().unwrap_or_else(|| "CASH".to_string()))
     .bind(&req.reference)
-    .bind(req.recorded_by)
+    .bind(user)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -189,7 +190,7 @@ pub async fn record_supplier_payment(
     .bind(supplier_id)
     .bind(req.amount)
     .bind(payment.id)
-    .bind(req.recorded_by)
+    .bind(user)
     .execute(&mut *tx)
     .await?;
 

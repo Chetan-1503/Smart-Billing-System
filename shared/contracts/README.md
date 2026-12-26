@@ -30,6 +30,7 @@ fields covering endpoint paths and invariants.
 
 | Contract | Domain |
 | --- | --- |
+| `gst-vectors.json` | Worked GST examples; the server, the desktop till and the web till are all tested against this file |
 | `common.api-response.json` | `{ success, message, data, meta }` envelope |
 | `registers.open-session.json` | Open shift, session lifecycle/statuses |
 | `registers.cash-movement.json` | In-register cash movements |

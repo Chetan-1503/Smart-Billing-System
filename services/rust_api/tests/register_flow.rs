@@ -46,10 +46,10 @@ async fn full_register_shift_reconciles_exactly() {
     // A 3 x 100 = 300 cash sale inside the open shift.
     let sale = create_sale(
         State(state.clone()),
+        common::auth_for(cashier, "CASHIER"),
         Json(CreateSaleRequest {
             bill_no: format!("BILL-{}", Uuid::new_v4().simple()),
             counter_id: "C1".to_string(),
-            cashier_id: cashier,
             customer_name: None,
             customer_phone: None,
             customer_id: None,
@@ -63,7 +63,6 @@ async fn full_register_shift_reconciles_exactly() {
                 product_name: "Test Item".to_string(),
                 quantity: 3.0,
                 unit_price: 100.0,
-                gst_rate: Some(18.0),
                 discount_amount: None,
             }],
         }),

@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::middleware::auth_guard::AuthUser;
 use crate::realtime::publish;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -40,7 +41,6 @@ pub struct InventoryAdjustRequest {
     pub product_id: Uuid,
     pub adjustment_qty: f64,
     pub reason: String,
-    pub adjusted_by: String,
 }
 
 pub async fn get_inventory_stock(
@@ -105,61 +105,40 @@ pub async fn get_inventory_by_product(
 
 pub async fn adjust_inventory(
     State(state): State<Arc<AppState>>,
+    auth: AuthUser,
     Json(req): Json<InventoryAdjustRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
     let pool = require_pool(&state.pool)?;
 
+    let user = Uuid::parse_str(&auth.claims.sub).ok();
     let mut tx = pool.begin().await?;
 
-    // Authoritative current stock, locked for the duration of the transaction
-    let current: Option<f64> = sqlx::query_scalar(
-        "SELECT stock_quantity FROM products WHERE id = $1 FOR UPDATE",
-    )
-    .bind(req.product_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let before: f64 = sqlx::query_scalar("SELECT stock_quantity FROM products WHERE id = $1 FOR UPDATE")
+        .bind(req.product_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
 
-    let before = current.ok_or_else(|| AppError::NotFound("Product not found".to_string()))?;
-    let after = before + req.adjustment_qty;
-
-    if after < 0.0 {
+    if before + req.adjustment_qty < 0.0 {
         return Err(AppError::BadRequest("Adjustment would make stock negative".to_string()));
     }
 
-    sqlx::query("UPDATE products SET stock_quantity = $1 WHERE id = $2")
-        .bind(after)
-        .bind(req.product_id)
-        .execute(&mut *tx)
-        .await?;
-
-    // Stock adjustment record for auditability — its id is the ledger reference
-    // (keeps reference_id non-null so /reports/ledger can always decode it).
+    // Its id is the ledger reference, so every movement can be traced back.
     let adjustment_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO stock_adjustments (product_id, adjustment_qty, reason, adjusted_by) VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO stock_adjustments (product_id, adjustment_qty, reason, adjusted_by) VALUES ($1, $2, $3, COALESCE((SELECT username FROM users WHERE id = $4), 'system')) RETURNING id",
     )
     .bind(req.product_id)
     .bind(req.adjustment_qty)
     .bind(&req.reason)
-    .bind(&req.adjusted_by)
+    .bind(user)
     .fetch_one(&mut *tx)
     .await?;
 
-    // Inventory ledger entry — always recorded, never a blind overwrite
-    sqlx::query(
-        r#"
-        INSERT INTO inventory_transactions
-            (product_id, transaction_type, reference_type, reference_id, quantity_change, quantity_before, quantity_after, notes)
-        VALUES ($1, 'ADJUSTMENT', 'MANUAL', $2, $3, $4, $5, $6)
-        "#,
+    let after = fefo::adjust(
+        &mut tx, req.product_id, req.adjustment_qty, "ADJUSTMENT", "MANUAL", adjustment_id, user, Some(&req.reason),
     )
-    .bind(req.product_id)
-    .bind(adjustment_id)
-    .bind(req.adjustment_qty)
-    .bind(before)
-    .bind(after)
-    .bind(&req.reason)
-    .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(AppError::BadRequest)?;
 
     tx.commit().await?;
 

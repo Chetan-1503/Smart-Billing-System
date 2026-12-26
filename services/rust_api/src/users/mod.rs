@@ -65,7 +65,7 @@ pub async fn list_users(
     let pool = require_pool(&state.pool)?;
 
     let users = sqlx::query_as::<_, User>(&format!(
-        "SELECT {USER_COLUMNS} FROM users ORDER BY username ASC"
+        "SELECT {USER_COLUMNS} FROM users WHERE role <> 'SYSTEM' ORDER BY username ASC"
     ))
     .fetch_all(pool)
     .await?;
@@ -103,8 +103,8 @@ pub async fn create_user(
     let password_hash = hash_password(&req.password)?;
     let role = req.role.unwrap_or_else(|| "CASHIER".to_string());
 
-    // Reject unknown roles early: a role with no matching row would yield an
-    // empty permission set, which the RBAC middleware treats as full bypass.
+    // Reject unknown roles early: a role with no matching row would
+    // create a user who can sign in but do nothing.
     let role_id: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM roles WHERE upper(name) = upper($1)",
     )
@@ -148,7 +148,7 @@ pub async fn update_user(
 
     if let Some(new_role) = &req.role {
         // Reject unknown roles early: a role with no matching row would yield
-        // an empty permission set, which the RBAC middleware treats as full bypass.
+        // a user who can sign in but do nothing.
         let exists: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM roles WHERE upper(name) = upper($1)")
                 .bind(new_role)
@@ -211,6 +211,7 @@ pub async fn update_user(
         qb = qb.bind(hash);
         let user = qb.fetch_one(pool).await?;
         crate::middleware::rbac::invalidate_user(&id.to_string()).await;
+        crate::auth::revoke_sessions(pool, id).await?;
         return Ok(ApiResponse::ok_with_message(user, "User updated"));
     }
 
@@ -231,6 +232,9 @@ pub async fn update_user(
 
     // Role/permission changes must reach the RBAC cache immediately.
     crate::middleware::rbac::invalidate_user(&id.to_string()).await;
+    if req.is_active == Some(false) {
+        crate::auth::revoke_sessions(pool, id).await?;
+    }
 
     Ok(ApiResponse::ok_with_message(user, "User updated"))
 }

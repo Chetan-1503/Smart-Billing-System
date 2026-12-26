@@ -124,7 +124,7 @@ pub async fn create_purchase_return(
     let mut tx = pool.begin().await?;
 
     let pr_id = Uuid::new_v4();
-    let return_no = format!("PUR-RET-{}", Uuid::new_v4().simple().to_string().to_uppercase());
+    let return_no = format!("PUR-RET-{}", &Uuid::new_v4().simple().to_string()[..10].to_uppercase());
     let return_type = req.return_type.unwrap_or_else(|| "DEFECTIVE".to_string());
     let processed_by = Uuid::parse_str(&auth.claims.sub).ok();
 
@@ -200,7 +200,7 @@ pub async fn create_purchase_return(
         });
 
         // Deduct returned stock through FEFO batch lanes.
-        let (_, new_stock) = crate::inventory::fefo::deduct_fefo(
+        let (_, new_stock) = crate::inventory::fefo::deduct(
             &mut tx,
             *product_id,
             *quantity,
@@ -208,6 +208,7 @@ pub async fn create_purchase_return(
             "PURCHASE_RETURN",
             pr_id,
             processed_by,
+            crate::inventory::fefo::Shortage::RejectAllowExpired,
         )
         .await
         .map_err(|e| {

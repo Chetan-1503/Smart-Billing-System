@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::common::errors::{require_pool, AppError};
 use crate::common::response::ApiResponse;
 use crate::config::AppState;
+use crate::middleware::{auth_guard::AuthUser, rbac};
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -44,7 +45,21 @@ pub struct SyncIngestResult {
     pub accepted: usize,
     pub processed: usize,
     pub skipped_duplicates: usize,
+    pub failed: usize,
+    /// `success`, or `partial` when any event failed.
     pub status: String,
+    /// One entry per event, in the order received. Devices must keep every
+    /// event whose status is `failed` and send it again.
+    pub results: Vec<EventOutcome>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EventOutcome {
+    pub event_id: String,
+    /// `processed`, `duplicate` or `failed`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,15 +89,24 @@ pub struct SyncStatus {
     pub failed: i64,
 }
 
+async fn actor_for(state: &AppState, auth: &AuthUser) -> Result<engine::Actor, AppError> {
+    Ok(engine::Actor {
+        user_id: auth.user_id()?,
+        can_adjust_stock: rbac::allows(state, &auth.claims.sub, "STOCK_ADJUST").await?,
+    })
+}
+
 pub async fn push_sync_events(
     State(state): State<Arc<AppState>>,
+    auth: AuthUser,
     Json(envelope): Json<SyncEnvelope>,
 ) -> Result<Json<SyncIngestResult>, AppError> {
     if envelope.events.is_empty() {
         return Err(AppError::BadRequest("Envelope is empty".to_string()));
     }
 
-    let result = engine::process_sync_envelope(&state, envelope.events)
+    let actor = actor_for(&state, &auth).await?;
+    let result = engine::process_sync_envelope(&state, envelope.events, actor)
         .await
         .map_err(AppError::Internal)?;
 
@@ -142,49 +166,29 @@ pub async fn list_sync_events(
 /// Manually re-run a previously failed sync event from its stored payload.
 pub async fn retry_sync_event(
     State(state): State<Arc<AppState>>,
+    auth: AuthUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, AppError> {
     let pool = require_pool(&state.pool)?;
-
-    let row: Option<(String, String, serde_json::Value)> = sqlx::query_as(
-        "SELECT event_type, status, payload FROM sync_events WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await?;
-
-    let Some((event_type, status, payload)) = row else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sync_events WHERE id = $1)")
+        .bind(id)
+        .fetch_one(pool)
+        .await?;
+    if !exists {
         return Err(AppError::NotFound("Sync event not found".to_string()));
-    };
-
-    if status == "processed" {
-        return Ok(ApiResponse::ok_with_message(
-            serde_json::json!({ "event_id": id, "already_processed": true }),
-            "Event was already processed",
-        ));
     }
 
-    let device_id = payload
-        .get("device_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("ADMIN")
-        .to_string();
-
-    match engine::process_event(&state, id, &event_type, &device_id, &payload).await {
-        Ok(()) => Ok(ApiResponse::ok_with_message(
+    let actor = actor_for(&state, &auth).await?;
+    match engine::process_event(&state, id, actor).await {
+        Ok(true) => Ok(ApiResponse::ok_with_message(
             serde_json::json!({ "event_id": id, "status": "processed" }),
             "Event processed successfully",
         )),
-        Err(err) => {
-            sqlx::query(
-                "UPDATE sync_events SET status = 'failed', error_detail = $2, retry_count = retry_count + 1 WHERE id = $1",
-            )
-            .bind(id)
-            .bind(&err)
-            .execute(pool)
-            .await?;
-            Err(AppError::Conflict(format!("Retry failed: {}", err)))
-        }
+        Ok(false) => Ok(ApiResponse::ok_with_message(
+            serde_json::json!({ "event_id": id, "already_processed": true }),
+            "Event was already processed",
+        )),
+        Err(err) => Err(AppError::Conflict(format!("Retry failed: {err}"))),
     }
 }
 

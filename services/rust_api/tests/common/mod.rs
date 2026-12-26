@@ -9,26 +9,30 @@ use rust_api::auth::models::Claims;
 use rust_api::config::{AppConfig, AppState};
 use rust_api::middleware::auth_guard::AuthUser;
 
-/// Connect to `smart_billing_test` (create it with
-/// `scripts/init_test_db.ps1`). Returns None so tests can skip gracefully when
-/// the database is not reachable.
+/// Connect to `smart_billing_test` and bring its schema up to date.
+///
+/// Without a database the tests skip, so `cargo test` works on a fresh
+/// checkout — except on CI, where a silent skip would be a false pass.
 pub async fn test_state() -> Option<Arc<AppState>> {
     let url = std::env::var("SMART_TEST_DATABASE_URL").unwrap_or_else(|_| {
         "postgres://smart_billing:smart_billing@127.0.0.1:5432/smart_billing_test".to_string()
     });
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .acquire_timeout(Duration::from_secs(2))
+    let pool = match PgPoolOptions::new()
+        .max_connections(8)
+        .acquire_timeout(Duration::from_secs(10))
         .connect(&url)
         .await
-        .ok()?;
+    {
+        Ok(pool) => pool,
+        Err(err) if std::env::var("CI").is_ok() => panic!("Test database unreachable: {err}"),
+        Err(_) => return None,
+    };
+    rust_api::database::migrate::run(&pool).await.expect("migrate test database");
+
     let (events, _) = tokio::sync::broadcast::channel::<String>(1024);
-    let config = AppConfig::from_env();
-    Some(Arc::new(AppState {
-        config,
-        pool: Some(pool),
-        events,
-    }))
+    let mut config = AppConfig::from_env();
+    config.jwt_secret = "test-secret".to_string();
+    Some(Arc::new(AppState { config, pool: Some(pool), events }))
 }
 
 #[allow(dead_code)]
@@ -39,6 +43,7 @@ pub fn auth_for(user_id: Uuid, role: &str) -> AuthUser {
             role: role.to_string(),
             exp: 4_102_444_799,
             jti: "test".to_string(),
+            typ: "access".to_string(),
         },
     }
 }

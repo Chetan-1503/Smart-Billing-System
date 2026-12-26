@@ -2,24 +2,23 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Request, State};
-use axum::http::{header, Method, StatusCode};
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use jsonwebtoken::{decode, DecodingKey, Validation};
 use serde_json::json;
 use sqlx::Row;
 use tokio::sync::RwLock;
 
-use crate::auth::models::Claims;
 use crate::common::errors::AppError;
 use crate::config::AppState;
+use crate::middleware::auth_guard::{bearer_token, verify_access};
 
 /// Routes that never require a token.
 const PUBLIC_PATHS: &[&str] = &["/health", "/auth/login", "/auth/refresh"];
 
 /// (method, path-prefix) -> required permission code.
-/// Matched top-down; first hit wins. `*` matches any method.
+/// Matched top-down; first hit wins. `None` = any signed-in user.
 fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
     let m = method.as_str();
 
@@ -49,15 +48,15 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
         ("POST", p) if p.starts_with("/registers") && p.ends_with("/close") => Some("REGISTER_CLOSE"),
         ("POST", p) if p.starts_with("/registers") && p.ends_with("/cash-movements") => Some("CASH_MOVEMENT_MANAGE"),
         ("POST", p) if p.starts_with("/registers") => Some("REGISTER_OPEN"),
-        ("GET" | "HEAD", p) if p.starts_with("/registers") => Some("REGISTER_VIEW"),
 
         ("GET" | "HEAD", p) if p.starts_with("/purchases") => Some("PURCHASE_VIEW"),
         (_, p) if p.starts_with("/purchases") => Some("PURCHASE_RECEIVE"),
 
-        (_, p) if p.starts_with("/purchase-returns") => Some("PURCHASE_RETURN_CREATE"),
         ("GET" | "HEAD", p) if p.starts_with("/purchase-returns") => Some("PURCHASE_RETURN_VIEW"),
+        (_, p) if p.starts_with("/purchase-returns") => Some("PURCHASE_RETURN_CREATE"),
 
         (_, p) if p.starts_with("/suppliers") => Some("SUPPLIER_MANAGE"),
+        ("POST", p) if p.starts_with("/customers") && p.ends_with("/adjustments") => Some("LEDGER_ADJUST"),
         (_, p) if p.starts_with("/customers") => Some("CUSTOMER_MANAGE"),
         (_, p) if p.starts_with("/returns") => Some("RETURN_CREATE"),
 
@@ -74,6 +73,8 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
         (_, p) if p.starts_with("/reports/profit") => Some("REPORT_PROFIT"),
         (_, p) if p.starts_with("/reports") => Some("REPORT_VIEW"),
         (_, p) if p.starts_with("/analytics") => Some("REPORT_VIEW"),
+        // The assistant answers with shop-wide totals.
+        (_, p) if p.starts_with("/ai") => Some("REPORT_VIEW"),
 
         (_, p) if p.starts_with("/admin") => Some("BACKUP_RESTORE"),
 
@@ -81,8 +82,10 @@ fn required_permission(method: &Method, path: &str) -> Option<&'static str> {
 
         (_, p) if p.starts_with("/audit") => Some("AUDIT_VIEW"),
 
-        // /ws and anything unmapped: authentication only.
-        _ => None,
+        (_, "/ws") => None,
+
+        // Deny by default: a new route stays closed until it is listed here.
+        _ => Some("UNMAPPED_ROUTE"),
     }
 }
 
@@ -109,7 +112,7 @@ fn role_cache() -> &'static RoleCache {
 }
 
 /// Resolve the user's *current* role name from the database (cached briefly).
-/// `None` means the user no longer exists — callers must deny.
+/// `None` means the user is gone or disabled — callers must deny.
 async fn current_db_role(
     state: &AppState,
     user_id: &str,
@@ -139,7 +142,7 @@ async fn current_db_role(
         END
         FROM users u
         LEFT JOIN roles r ON r.id = u.role_id
-        WHERE u.id = $1::uuid
+        WHERE u.id = $1::uuid AND u.is_active = TRUE
         "#,
     )
     .bind(user_id)
@@ -179,31 +182,55 @@ fn cache() -> &'static PermissionCache {
     CACHE.get_or_init(|| Arc::new(RwLock::new(HashMap::new())))
 }
 
+/// Spelled out as a type so "no permissions" can never be mistaken for
+/// "every permission".
+enum Access {
+    Everything,
+    Only(HashSet<String>),
+}
+
+impl Access {
+    fn allows(&self, permission: &str) -> bool {
+        match self {
+            Access::Everything => true,
+            Access::Only(set) => set.contains(permission),
+        }
+    }
+}
+
+/// Check one permission from inside a handler.
+pub async fn allows(state: &AppState, user_id: &str, permission: &str) -> Result<bool, AppError> {
+    effective_permissions(state, user_id)
+        .await
+        .map(|access| access.allows(permission))
+        .map_err(|_| AppError::Unauthorized("Authorization lookup failed".to_string()))
+}
+
 async fn effective_permissions(
     state: &AppState,
     user_id: &str,
-) -> Result<HashSet<String>, Response> {
+) -> Result<Access, Response> {
     // Bypass is decided by the CURRENT database role — never the JWT claim.
     let role_name = match current_db_role(state, user_id).await? {
         Some(role) => role,
         None => {
             return Err((
                 StatusCode::UNAUTHORIZED,
-                Json(json!({"error": {"type": "unauthorized", "message": "User no longer exists"}})),
+                Json(json!({"error": {"type": "unauthorized", "message": "This account is disabled"}})),
             )
                 .into_response())
         }
     };
 
     if bypass_roles(&role_name) {
-        return Ok(HashSet::new()); // empty = unrestricted
+        return Ok(Access::Everything);
     }
 
     {
         let read = cache().read().await;
         if let Some(hit) = read.get(user_id) {
             if hit.cached_at.elapsed() < CACHE_TTL {
-                return Ok(hit.permissions.clone());
+                return Ok(Access::Only(hit.permissions.clone()));
             }
         }
     }
@@ -249,7 +276,8 @@ async fn effective_permissions(
         }
     };
 
-    let denied: HashSet<String> = sqlx::query(
+    // Fail closed: if the deny list cannot be read, nobody gets through on it.
+    let denied: Vec<String> = sqlx::query_scalar(
         r#"
         SELECT p.code
         FROM user_permissions up
@@ -260,10 +288,7 @@ async fn effective_permissions(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
-    .into_iter()
-    .filter_map(|r| r.try_get::<_, _>(0).ok())
-    .collect();
+    .map_err(|err| AppError::from(err).into_response())?;
 
     let mut permissions: HashSet<String> = rows
         .into_iter()
@@ -283,7 +308,7 @@ async fn effective_permissions(
         },
     );
 
-    Ok(permissions)
+    Ok(Access::Only(permissions))
 }
 
 // ── The middleware itself ───────────────────────────────────────────────────
@@ -302,49 +327,23 @@ pub async fn rbac_guard(
     }
 
     // 1. Authenticate — every non-public route needs a valid Bearer token.
-    let token: Option<String> = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|s| s.to_string());
-
-    let claims: Claims = match token {
-        Some(t) => match decode::<Claims>(
-            &t,
-            &DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
-            &Validation::default(),
-        ) {
-            Ok(data) => data.claims,
-            Err(err) => {
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({"error": {"type": "unauthorized", "message": format!("Invalid token: {err}")}})),
-                )
-                    .into_response()
-            }
-        },
-        None => {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({"error": {"type": "unauthorized", "message": "Missing Authorization header"}})),
-            )
-                .into_response()
-        }
+    let claims = match bearer_token(req.headers())
+        .ok_or_else(|| AppError::Unauthorized("Missing bearer token".to_string()))
+        .and_then(|token| verify_access(&token, &state.config.jwt_secret))
+    {
+        Ok(claims) => claims,
+        Err(err) => return err.into_response(),
     };
 
-    // 2. Authorize — check the route's permission against the user's set.
+    // 2. Authorize — the account must still be active on *every* route, and
+    //    hold the route's permission where one is required.
+    let access = match effective_permissions(&state, &claims.sub).await {
+        Ok(access) => access,
+        Err(response) => return response,
+    };
     if let Some(permission) = required_permission(&method, &path) {
-        let granted = match effective_permissions(&state, &claims.sub).await {
-            Ok(set) => set.is_empty() /* bypass role */ || set.contains(permission),
-            Err(resp) => return resp,
-        };
-
-        if !granted {
-            tracing::warn!(
-                "DENIED user={} role={} {} {} (missing {permission})",
-                claims.sub, claims.role, method, path
-            );
+        if !access.allows(permission) {
+            tracing::warn!("DENIED user={} {} {} (missing {permission})", claims.sub, method, path);
             return AppError::Forbidden(format!("Missing permission: {permission}")).into_response();
         }
     }
@@ -356,4 +355,32 @@ pub async fn rbac_guard(
 pub async fn invalidate_user(user_id: &str) {
     cache().write().await.remove(user_id);
     role_cache().write().await.remove(user_id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_permission_set_allows_nothing() {
+        assert!(!Access::Only(HashSet::new()).allows("USER_MANAGE"));
+        assert!(Access::Everything.allows("USER_MANAGE"));
+    }
+
+    #[test]
+    fn unknown_routes_are_closed() {
+        assert_eq!(required_permission(&Method::GET, "/something-new"), Some("UNMAPPED_ROUTE"));
+        assert_eq!(required_permission(&Method::GET, "/ws"), None);
+    }
+
+    #[test]
+    fn viewing_and_creating_purchase_returns_differ() {
+        assert_eq!(required_permission(&Method::GET, "/purchase-returns"), Some("PURCHASE_RETURN_VIEW"));
+        assert_eq!(required_permission(&Method::POST, "/purchase-returns"), Some("PURCHASE_RETURN_CREATE"));
+    }
+
+    #[test]
+    fn the_assistant_needs_report_access() {
+        assert_eq!(required_permission(&Method::POST, "/ai/chat"), Some("REPORT_VIEW"));
+    }
 }

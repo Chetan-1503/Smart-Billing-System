@@ -2,26 +2,33 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use std::time::Duration;
 
-/// Create a PostgreSQL connection pool.
-/// Returns `None` if the connection fails (allows offline stub mode).
-pub async fn create_pool(database_url: &str) -> Option<PgPool> {
-    tracing::info!("Connecting to PostgreSQL pool at {}", database_url);
-
-    match PgPoolOptions::new()
+/// Create a PostgreSQL connection pool. Returns `None` when the database is
+/// unreachable, so the API can still start and answer 503.
+///
+/// Every connection runs in the store's time zone: "today" and monthly reports
+/// must follow the shop's clock, not the server's.
+pub async fn create_pool(database_url: &str, time_zone: &str) -> Option<PgPool> {
+    let time_zone = time_zone.to_owned();
+    let result = PgPoolOptions::new()
         .max_connections(10)
         .acquire_timeout(Duration::from_secs(3))
+        .after_connect(move |conn, _| {
+            let time_zone = time_zone.clone();
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('TimeZone', $1, false)")
+                    .bind(time_zone)
+                    .execute(conn)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect(database_url)
-        .await
-    {
-        Ok(pool) => {
-            tracing::info!("Successfully connected to PostgreSQL!");
-            Some(pool)
-        }
+        .await;
+
+    match result {
+        Ok(pool) => Some(pool),
         Err(err) => {
-            tracing::warn!(
-                "Failed to connect to PostgreSQL: {}. Running API server in offline stub mode.",
-                err
-            );
+            tracing::error!("Cannot connect to PostgreSQL: {err}. Requests will return 503.");
             None
         }
     }

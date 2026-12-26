@@ -162,7 +162,7 @@ struct ProductRow {
 async fn handle_low_stock(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
     let rows = sqlx::query_as::<_, ProductRow>(
         r#"SELECT name, sku, barcode, selling_price, stock_quantity
-           FROM products WHERE is_active = TRUE AND stock_quantity <= 5
+           FROM products WHERE is_active = TRUE AND stock_quantity <= GREATEST(min_stock_level, 5)
            ORDER BY stock_quantity ASC LIMIT 15"#,
     )
     .fetch_all(pool)
@@ -195,7 +195,7 @@ async fn handle_low_stock(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::co
 async fn handle_today_sales(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
     let summary: (Option<i64>, Option<f64>) = sqlx::query_as(
         r#"SELECT COUNT(*)::bigint, COALESCE(SUM(grand_total)::float8, 0.0)
-           FROM sales WHERE DATE(created_at) = CURRENT_DATE"#,
+           FROM sales WHERE DATE(created_at) = CURRENT_DATE AND payment_status <> 'REFUNDED'"#,
     )
     .fetch_one(pool)
     .await?;
@@ -212,7 +212,7 @@ async fn handle_today_sales(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::
              COALESCE(SUM((payment_split->>'cash')::numeric)::float8, 0.0) AS cash,
              COALESCE(SUM((payment_split->>'upi')::numeric)::float8, 0.0) AS upi,
              COALESCE(SUM((payment_split->>'card')::numeric)::float8, 0.0) AS card
-           FROM sales WHERE DATE(created_at) = CURRENT_DATE"#,
+           FROM sales WHERE DATE(created_at) = CURRENT_DATE AND payment_status <> 'REFUNDED'"#,
     )
     .fetch_one(pool)
     .await?;
@@ -307,7 +307,7 @@ async fn handle_top_selling(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::
         r#"SELECT si.product_name, ROUND(SUM(si.quantity)::numeric, 2)::float8 AS total_qty, SUM(si.line_total)::float8 AS total_revenue
            FROM sale_items si
            JOIN sales s ON s.id = si.sale_id
-           WHERE s.created_at >= NOW() - INTERVAL '30 days'
+           WHERE s.created_at >= NOW() - INTERVAL '30 days' AND s.payment_status <> 'REFUNDED'
            GROUP BY si.product_name ORDER BY total_qty DESC LIMIT 10"#,
     )
     .fetch_all(pool)
@@ -408,7 +408,7 @@ async fn handle_suppliers(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::co
 async fn handle_daily_summary(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
     let sales: (Option<i64>, Option<f64>) = sqlx::query_as(
         r#"SELECT COUNT(*)::bigint, COALESCE(SUM(grand_total)::float8, 0.0)
-           FROM sales WHERE DATE(created_at) = CURRENT_DATE"#,
+           FROM sales WHERE DATE(created_at) = CURRENT_DATE AND payment_status <> 'REFUNDED'"#,
     )
     .fetch_one(pool)
     .await?;
@@ -427,7 +427,7 @@ async fn handle_daily_summary(pool: &sqlx::PgPool) -> Result<ChatResponse, crate
     .await?;
 
     let low_stock: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM products WHERE is_active = TRUE AND stock_quantity <= 5"#,
+        r#"SELECT COUNT(*) FROM products WHERE is_active = TRUE AND stock_quantity <= GREATEST(min_stock_level, 5)"#,
     )
     .fetch_one(pool)
     .await?;
@@ -443,7 +443,7 @@ async fn handle_daily_summary(pool: &sqlx::PgPool) -> Result<ChatResponse, crate
          **Sales:** {} bills — ₹{:.2}\n\
          **Purchases:** {} — ₹{:.2}\n\
          **Expenses:** ₹{:.2}\n\
-         **Net:** ₹{:.2}\n\n\
+         **Cash flow:** ₹{:.2} (sales − purchases − expenses)\n\n\
          **Low Stock Items:** {} products ≤ 5 units",
         sale_count.unwrap_or(0), sale_t,
         purch_count.unwrap_or(0), purch_t,
@@ -474,7 +474,7 @@ async fn handle_daily_summary(pool: &sqlx::PgPool) -> Result<ChatResponse, crate
 async fn handle_sales_by_payment(pool: &sqlx::PgPool, method: &str) -> Result<ChatResponse, crate::common::errors::AppError> {
     let result: (Option<i64>, Option<f64>) = sqlx::query_as(
         r#"SELECT COUNT(*)::bigint, COALESCE(SUM(grand_total)::float8, 0.0)
-           FROM sales WHERE DATE(created_at) = CURRENT_DATE
+           FROM sales WHERE DATE(created_at) = CURRENT_DATE AND payment_status <> 'REFUNDED'
              AND (payment_split->>$1)::numeric > 0"#,
     )
     .bind(method.to_lowercase())
@@ -493,7 +493,7 @@ async fn handle_sales_by_payment(pool: &sqlx::PgPool, method: &str) -> Result<Ch
 
 async fn handle_product_count(pool: &sqlx::PgPool) -> Result<ChatResponse, crate::common::errors::AppError> {
     let count: (i64, i64) = sqlx::query_as(
-        r#"SELECT COUNT(*), COUNT(*) FILTER (WHERE stock_quantity <= 5)
+        r#"SELECT COUNT(*), COUNT(*) FILTER (WHERE stock_quantity <= GREATEST(min_stock_level, 5))
            FROM products WHERE is_active = TRUE"#,
     )
     .fetch_one(pool)
