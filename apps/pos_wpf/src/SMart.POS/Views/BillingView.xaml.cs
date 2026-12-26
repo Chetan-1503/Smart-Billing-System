@@ -355,7 +355,7 @@ public partial class BillingView : UserControl
 
         var dlg = new Window
         {
-            Title = "EDIT QUANTITY",
+            Title = item.Product.IsWeighted ? "EDIT WEIGHT (KG)" : "EDIT QUANTITY",
             Width = 360,
             Height = 210,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -375,7 +375,7 @@ public partial class BillingView : UserControl
         });
         var quantity = new TextBox
         {
-            Text = item.Quantity.ToString(CultureInfo.InvariantCulture),
+            Text = item.Quantity.ToString("0.###", CultureInfo.InvariantCulture),
             Style = (Style)FindResource("DarkTextBox"),
             FontSize = 18,
         };
@@ -390,7 +390,9 @@ public partial class BillingView : UserControl
         host.Children.Add(save);
         void Save()
         {
-            if (!int.TryParse(quantity.Text, out var value) || value <= 0)
+            if (!decimal.TryParse(quantity.Text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)
+                || value <= 0
+                || (!item.Product.IsWeighted && value != Math.Floor(value)))
             {
                 return;
             }

@@ -15,7 +15,28 @@ public static class SchemaStatements
         SyncQueue,
         HeldBills,
         PosConfig,
+        OfflineLogins,
     };
+
+    /// <summary>Columns added after the first release, for counters already in use.</summary>
+    public static readonly (string Table, string Column, string Definition)[] AddedColumns =
+    {
+        ("products", "is_weighted", "INTEGER NOT NULL DEFAULT 0"),
+        ("products", "hsn_code", "TEXT NOT NULL DEFAULT ''"),
+    };
+
+    /// <summary>Events an older version gave up on are worth sending again.</summary>
+    public const string RetryAbandonedEvents = "UPDATE sync_queue SET status = 'PENDING' WHERE status = 'FAILED'";
+
+    public const string OfflineLogins = """
+        CREATE TABLE IF NOT EXISTS offline_logins (
+            username TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            verified_at TEXT NOT NULL
+        );
+        """;
 
     public const string Products = """
         CREATE TABLE IF NOT EXISTS products (
@@ -28,7 +49,9 @@ public static class SchemaStatements
             selling_price REAL NOT NULL DEFAULT 0,
             gst_rate REAL NOT NULL DEFAULT 18.0,
             stock_quantity INTEGER NOT NULL DEFAULT 0,
-            is_active INTEGER NOT NULL DEFAULT 1
+            is_active INTEGER NOT NULL DEFAULT 1,
+            is_weighted INTEGER NOT NULL DEFAULT 0,
+            hsn_code TEXT NOT NULL DEFAULT ''
         );
         """;
 

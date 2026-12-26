@@ -20,8 +20,10 @@ public sealed class ProductRepository : IProductRepository
         CostPrice = reader.GetDecimal(5),
         SellingPrice = reader.GetDecimal(6),
         GstRate = reader.GetDecimal(7),
-        StockQuantity = reader.GetInt32(8),
+        StockQuantity = reader.GetDecimal(8),
         IsActive = reader.GetInt32(9) == 1,
+        IsWeighted = reader.GetInt32(10) == 1,
+        HsnCode = reader.GetString(11),
     };
 
     public async Task<Product?> GetByBarcodeAsync(string barcode, CancellationToken ct = default)
@@ -30,10 +32,10 @@ public sealed class ProductRepository : IProductRepository
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT p.id, p.sku, p.barcode, p.name, p.mrp, p.cost_price, p.selling_price,
-                   p.gst_rate, p.stock_quantity, p.is_active
+                   p.gst_rate, p.stock_quantity, p.is_active, p.is_weighted, p.hsn_code
             FROM products p
             LEFT JOIN product_barcodes pb ON pb.product_id = p.id
-            WHERE p.barcode = $barcode OR pb.barcode = $barcode
+            WHERE p.is_active = 1 AND (p.barcode = $barcode OR p.sku = $barcode OR pb.barcode = $barcode)
             ORDER BY pb.is_primary DESC
             LIMIT 1
             """;
@@ -49,7 +51,7 @@ public sealed class ProductRepository : IProductRepository
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DISTINCT p.id, p.sku, p.barcode, p.name, p.mrp, p.cost_price, p.selling_price, p.gst_rate, p.stock_quantity, p.is_active
+            SELECT DISTINCT p.id, p.sku, p.barcode, p.name, p.mrp, p.cost_price, p.selling_price, p.gst_rate, p.stock_quantity, p.is_active, p.is_weighted, p.hsn_code
             FROM products p
             LEFT JOIN product_barcodes pb ON pb.product_id = p.id
             WHERE p.is_active = 1
@@ -75,7 +77,7 @@ public sealed class ProductRepository : IProductRepository
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active
+            SELECT id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active, is_weighted, hsn_code
             FROM products WHERE is_active = 1 ORDER BY name ASC
             """;
 
@@ -92,13 +94,22 @@ public sealed class ProductRepository : IProductRepository
     {
         using var connection = _factory.CreateConnection();
         using var transaction = connection.BeginTransaction();
+
+        // The server lists only products on sale; anything else is retired.
+        using (var retire = connection.CreateCommand())
+        {
+            retire.Transaction = transaction;
+            retire.CommandText = "UPDATE products SET is_active = 0";
+            await retire.ExecuteNonQueryAsync(ct);
+        }
+
         foreach (var product in products)
         {
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
-                INSERT INTO products (id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active)
-                VALUES ($id, $sku, $barcode, $name, $mrp, $cost, $sell, $gst, $stock, $active)
+                INSERT INTO products (id, sku, barcode, name, mrp, cost_price, selling_price, gst_rate, stock_quantity, is_active, is_weighted, hsn_code)
+                VALUES ($id, $sku, $barcode, $name, $mrp, $cost, $sell, $gst, $stock, $active, $weighted, $hsn)
                 ON CONFLICT(id) DO UPDATE SET
                     sku = excluded.sku,
                     barcode = excluded.barcode,
@@ -108,7 +119,9 @@ public sealed class ProductRepository : IProductRepository
                     selling_price = excluded.selling_price,
                     gst_rate = excluded.gst_rate,
                     stock_quantity = excluded.stock_quantity,
-                    is_active = excluded.is_active
+                    is_active = excluded.is_active,
+                    is_weighted = excluded.is_weighted,
+                    hsn_code = excluded.hsn_code
                 """;
             AddParameters(command, product);
             await command.ExecuteNonQueryAsync(ct);
@@ -117,13 +130,13 @@ public sealed class ProductRepository : IProductRepository
         transaction.Commit();
     }
 
-    public async Task<int> AdjustStockAsync(Guid productId, int quantityChange, CancellationToken ct = default)
+    public async Task<decimal> AdjustStockAsync(Guid productId, decimal quantityChange, CancellationToken ct = default)
     {
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE products SET stock_quantity = stock_quantity + $change WHERE id = $id RETURNING stock_quantity";
         command.Parameters.AddWithValue("$id", productId.ToString());
-        command.Parameters.AddWithValue("$change", quantityChange);
+        command.Parameters.AddWithValue("$change", (double)quantityChange);
 
         var result = await command.ExecuteScalarAsync(ct);
         if (result is null || result is DBNull)
@@ -131,7 +144,7 @@ public sealed class ProductRepository : IProductRepository
             throw new InvalidOperationException("Product no longer exists in the local catalog.");
         }
 
-        return Convert.ToInt32(result);
+        return Convert.ToDecimal(result);
     }
 
     public async Task UpsertBarcodesAsync(IEnumerable<ProductBarcode> barcodes, CancellationToken ct = default)
@@ -179,7 +192,9 @@ public sealed class ProductRepository : IProductRepository
         command.Parameters.AddWithValue("$cost", product.CostPrice);
         command.Parameters.AddWithValue("$sell", product.SellingPrice);
         command.Parameters.AddWithValue("$gst", product.GstRate);
-        command.Parameters.AddWithValue("$stock", product.StockQuantity);
+        command.Parameters.AddWithValue("$stock", (double)product.StockQuantity);
+        command.Parameters.AddWithValue("$weighted", product.IsWeighted ? 1 : 0);
+        command.Parameters.AddWithValue("$hsn", product.HsnCode);
         command.Parameters.AddWithValue("$active", product.IsActive ? 1 : 0);
     }
 }

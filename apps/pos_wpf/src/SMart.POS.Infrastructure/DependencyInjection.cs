@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using SMart.POS.Application;
 using SMart.POS.Application.Billing;
 using SMart.POS.Application.Cart;
 using SMart.POS.Application.Catalog;
@@ -53,8 +54,11 @@ public static class DependencyInjection
 
         services.AddSingleton<BillingService>();
         services.AddSingleton<ReturnService>();
-        services.AddSingleton<SyncEngine>();
+        services.AddSingleton<IHeldBillRepository, HeldBillRepository>();
+        services.AddSingleton<IOfflineLoginRepository, OfflineLoginRepository>();
         services.AddSingleton<AuthService>();
+        services.AddSingleton<ICurrentUser>(sp => sp.GetRequiredService<AuthService>());
+        services.AddSingleton<SyncEngine>();
 
         return services;
     }

@@ -10,7 +10,7 @@ public sealed class SaleRepository : ISaleRepository
 
     public SaleRepository(SqliteConnectionFactory factory) => _factory = factory;
 
-    public async Task SaveAsync(Sale sale, CancellationToken ct = default)
+    public async Task SaveAsync(Sale sale, PosConfig config, SyncQueueItem upload, CancellationToken ct = default)
     {
         using var connection = _factory.CreateConnection();
         using var transaction = connection.BeginTransaction();
@@ -70,8 +70,19 @@ public sealed class SaleRepository : ISaleRepository
             command.Parameters.AddWithValue("$sgst", item.SgstAmount);
             command.Parameters.AddWithValue("$line", item.LineTotal);
             await command.ExecuteNonQueryAsync(ct);
+
+            // The next catalog download brings the server's figure; until
+            // then the counter shows its own best estimate.
+            using var stock = connection.CreateCommand();
+            stock.Transaction = transaction;
+            stock.CommandText = "UPDATE products SET stock_quantity = stock_quantity - $qty WHERE sku = $sku";
+            stock.Parameters.AddWithValue("$qty", (double)item.Quantity);
+            stock.Parameters.AddWithValue("$sku", item.Sku);
+            await stock.ExecuteNonQueryAsync(ct);
         }
 
+        await SyncQueueRepository.WriteAsync(connection, transaction, upload, ct);
+        await PosConfigRepository.WriteAsync(connection, transaction, config, ct);
         transaction.Commit();
     }
 
@@ -118,7 +129,7 @@ public sealed class SaleRepository : ISaleRepository
                 SaleId = saleId,
                 Sku = reader.GetString(1),
                 ProductName = reader.GetString(2),
-                Quantity = reader.GetInt32(3),
+                Quantity = reader.GetDecimal(3),
                 UnitPrice = reader.GetDecimal(4),
                 DiscountAmount = reader.GetDecimal(5),
                 GstRate = reader.GetDecimal(6),

@@ -1,11 +1,13 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using SMart.POS.Application;
 using SMart.POS.Application.Billing;
 using SMart.POS.Application.Cart;
 using SMart.POS.Application.Catalog;
 using SMart.POS.Application.Returns;
 using SMart.POS.Domain.Entities;
 using SMart.POS.Hardware;
+using SMart.POS.LocalDatabase.Repositories;
 
 namespace SMart.POS.ViewModels;
 
@@ -16,6 +18,8 @@ public sealed class BillingViewModel : ViewModelBase
     private readonly BillingService _billing;
     private readonly ReturnService _returns;
     private readonly IBarcodeScanner _scanner;
+    private readonly IHeldBillRepository _heldBills;
+    private readonly ICurrentUser _user;
 
     private string _searchText = string.Empty;
     private string _customerPhone = string.Empty;
@@ -39,15 +43,19 @@ public sealed class BillingViewModel : ViewModelBase
     public static readonly string[] PaymentMethods = { "CASH", "UPI", "CARD" };
 
     /// <summary>A cart parked with F10, restorable via Ctrl+H.</summary>
-    public sealed record HeldBill(string Label, IReadOnlyList<CartItem> Items, string Phone, string Method, DateTimeOffset SavedAt);
+    public sealed record HeldBill(Guid Id, string Label, IReadOnlyList<CartItem> Items, string Phone, string Method, DateTimeOffset SavedAt);
 
     public BillingViewModel(
         ProductCatalogService catalog,
         CartService cart,
         BillingService billing,
         ReturnService returns,
-        IBarcodeScanner scanner)
+        IBarcodeScanner scanner,
+        IHeldBillRepository heldBills,
+        ICurrentUser user)
     {
+        _heldBills = heldBills;
+        _user = user;
         _catalog = catalog;
         _cart = cart;
         _billing = billing;
@@ -73,6 +81,7 @@ public sealed class BillingViewModel : ViewModelBase
 
         _scanner.BarcodeScanned += (_, barcode) => _ = HandleBarcodeAsync(barcode);
         _ = LoadSearchResultsAsync();
+        _ = LoadHeldBillsAsync();
     }
 
     public IReadOnlyCollection<CartItem> Items => _cart.Items;
@@ -361,18 +370,19 @@ public sealed class BillingViewModel : ViewModelBase
 
         try
         {
-            var returned = _cart.Items.Select(item => (item.Product, item.Quantity)).ToList();
-            foreach (var (product, quantity) in returned)
+            var refund = _cart.GrandTotal;
+            var units = _cart.TotalUnits;
+            var returned = _cart.Items.Select(item => (item.Product, item.Quantity, item.LineTotal)).ToList();
+            foreach (var (product, quantity, amount) in returned)
             {
-                var newStock = await _returns.ProcessDirectReturnAsync(product, quantity);
+                var newStock = await _returns.ProcessDirectReturnAsync(product, quantity, _user.UserId, amount);
                 product.StockQuantity = newStock;
             }
 
-            var units = returned.Sum(item => item.Quantity);
             _cart.Clear();
             IsReturnMode = false;
             SearchText = string.Empty;
-            StatusMessage = $"Return completed: {units} unit(s) added back to stock.";
+            StatusMessage = $"Return completed: {units} item(s) back in stock. Refund ₹{refund:0.00} in cash.";
             OnCartChanged();
             OnPropertyChanged(nameof(ModeTitle));
             OnPropertyChanged(nameof(PrimaryActionText));
@@ -405,7 +415,7 @@ public sealed class BillingViewModel : ViewModelBase
         FocusRequested?.Invoke();
     }
 
-    public void ChangeQuantity(CartItem item, int quantity)
+    public void ChangeQuantity(CartItem item, decimal quantity)
     {
         _cart.ChangeQuantity(item, quantity);
         OnCartChanged();
@@ -452,13 +462,17 @@ public sealed class BillingViewModel : ViewModelBase
         }
 
         var snapshot = Items.Select(i => new CartItem(i.Product, i.Quantity, i.DiscountAmount)).ToList();
-        HeldBills.Insert(0, new HeldBill(
+        var held = new HeldBill(
+            Guid.NewGuid(),
             $"{DateTimeOffset.Now:HH:mm} · {snapshot.Count} items · ₹{snapshot.Sum(i => i.LineTotal):0.00}",
-            snapshot, CustomerPhone, SelectedPaymentMethod, DateTimeOffset.Now));
-        if (HeldBills.Count > 20)
-        {
-            HeldBills.RemoveAt(HeldBills.Count - 1);
-        }
+            snapshot, CustomerPhone, SelectedPaymentMethod, DateTimeOffset.Now);
+        HeldBills.Insert(0, held);
+        _ = _heldBills.SaveAsync(new HeldBillRecord(
+            held.Id,
+            held.Label,
+            new HeldCart(held.Phone, held.Method,
+                snapshot.Select(i => new HeldLine(i.Product.Sku, i.Quantity, i.DiscountAmount)).ToList()),
+            held.SavedAt));
 
         ClearCart();
         CustomerPhone = string.Empty;
@@ -472,6 +486,7 @@ public sealed class BillingViewModel : ViewModelBase
             return;
         }
 
+        _ = _heldBills.DeleteAsync(held.Id);
         _cart.Clear();
         foreach (var item in held.Items)
         {
@@ -488,7 +503,29 @@ public sealed class BillingViewModel : ViewModelBase
     public void DeleteHeld(HeldBill held)
     {
         HeldBills.Remove(held);
+        _ = _heldBills.DeleteAsync(held.Id);
         StatusMessage = "Held bill discarded.";
+    }
+
+    /// <summary>Bring back bills parked before the app was closed, at today's prices.</summary>
+    private async Task LoadHeldBillsAsync()
+    {
+        foreach (var record in await _heldBills.GetAllAsync())
+        {
+            var items = new List<CartItem>();
+            foreach (var line in record.Cart.Lines)
+            {
+                if (await _catalog.FindByBarcodeAsync(line.Sku) is { } product)
+                {
+                    items.Add(new CartItem(product, line.Quantity, line.Discount));
+                }
+            }
+
+            if (items.Count > 0)
+            {
+                HeldBills.Add(new HeldBill(record.Id, record.Label, items, record.Cart.Phone, record.Cart.Method, record.CreatedAt));
+            }
+        }
     }
 
     public event Action? FocusRequested;
@@ -547,6 +584,7 @@ public sealed class BillingViewModel : ViewModelBase
 
             var sale = await _billing.CompleteSaleAsync(
                 split,
+                _user.UserId,
                 null,
                 string.IsNullOrWhiteSpace(CustomerPhone) ? null : CustomerPhone,
                 printReceipt: false);

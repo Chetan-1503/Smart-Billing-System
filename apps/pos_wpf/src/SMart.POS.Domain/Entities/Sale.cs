@@ -25,6 +25,7 @@ public sealed class Sale
         {
             ["bill_no"] = BillNo,
             ["device_id"] = CounterId,
+            ["cashier_id"] = CashierId,
             ["customer_name"] = CustomerName ?? "",
             ["customer_phone"] = CustomerPhone ?? "",
             ["subtotal"] = Subtotal,

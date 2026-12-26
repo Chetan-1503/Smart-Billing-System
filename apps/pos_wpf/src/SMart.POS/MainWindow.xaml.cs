@@ -48,11 +48,12 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Role routing: privileged roles get the ERP dashboard only; everyone
-    /// else lands directly in the kirana billing counter.
+    /// else lands directly in the kirana billing counter. Offline there is no
+    /// dashboard to show, so everyone gets the till.
     /// </summary>
     private void ShowAfterLogin()
     {
-        if (CanAccessDashboard(_auth.Role))
+        if (CanAccessDashboard(_auth.Role) && !_auth.IsOffline)
         {
             var api = _services.GetRequiredService<SMart.POS.Networking.ApiClient>();
             var dash = new DashboardView(_auth, Logout, api);

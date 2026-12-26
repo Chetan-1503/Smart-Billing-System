@@ -73,12 +73,12 @@ public sealed class LoginViewModel : ViewModelBase
             }
             else
             {
-                Message = "Invalid credentials.";
+                Message = "Wrong username or password (or no connection on a first sign-in).";
             }
         }
         catch (Exception ex)
         {
-            Message = $"Login failed (offline?). {ex.Message}";
+            Message = $"Login failed. {ex.Message}";
         }
         finally
         {

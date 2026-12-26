@@ -11,7 +11,11 @@ public sealed class PosConfigRepository : IPosConfigRepository
 
     public async Task<PosConfig> LoadAsync(CancellationToken ct = default)
     {
-        var config = new PosConfig();
+        var config = new PosConfig
+        {
+            // Lets a second counter get its own bill series on first start.
+            TerminalCode = Environment.GetEnvironmentVariable("SMART_TERMINAL_CODE") is { Length: > 0 } code ? code : "POS-01",
+        };
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT key, value FROM pos_config";
@@ -26,6 +30,15 @@ public sealed class PosConfigRepository : IPosConfigRepository
 
     public async Task SaveAsync(PosConfig config, CancellationToken ct = default)
     {
+        using var connection = _factory.CreateConnection();
+        using var transaction = connection.BeginTransaction();
+        await WriteAsync(connection, transaction, config, ct);
+        transaction.Commit();
+    }
+
+    internal static async Task WriteAsync(
+        SqliteConnection connection, SqliteTransaction transaction, PosConfig config, CancellationToken ct)
+    {
         var entries = new Dictionary<string, string>
         {
             ["TerminalId"] = config.TerminalId.ToString(),
@@ -39,12 +52,13 @@ public sealed class PosConfigRepository : IPosConfigRepository
             ["LabelPrinterName"] = config.LabelPrinterName,
             ["CashDrawerEnabled"] = config.CashDrawerEnabled.ToString(),
             ["NextBillNumber"] = config.NextBillNumber.ToString(),
+            ["BillSeries"] = config.BillSeries,
         };
 
-        using var connection = _factory.CreateConnection();
         foreach (var (key, value) in entries)
         {
             using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO pos_config (key, value) VALUES ($key, $value)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
@@ -91,6 +105,9 @@ public sealed class PosConfigRepository : IPosConfigRepository
                 break;
             case nameof(PosConfig.NextBillNumber) when int.TryParse(value, out var n):
                 config.NextBillNumber = n;
+                break;
+            case nameof(PosConfig.BillSeries):
+                config.BillSeries = value;
                 break;
         }
     }

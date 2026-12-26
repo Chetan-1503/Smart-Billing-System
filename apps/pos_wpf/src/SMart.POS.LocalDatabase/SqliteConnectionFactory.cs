@@ -27,5 +27,23 @@ public sealed class SqliteConnectionFactory
             command.CommandText = statement;
             command.ExecuteNonQuery();
         }
+
+        foreach (var (table, column, definition) in SchemaStatements.AddedColumns)
+        {
+            using var check = connection.CreateCommand();
+            check.CommandText = "SELECT COUNT(*) FROM pragma_table_info($table) WHERE name = $column";
+            check.Parameters.AddWithValue("$table", table);
+            check.Parameters.AddWithValue("$column", column);
+            if (Convert.ToInt64(check.ExecuteScalar()) == 0)
+            {
+                using var alter = connection.CreateCommand();
+                alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
+                alter.ExecuteNonQuery();
+            }
+        }
+
+        using var retry = connection.CreateCommand();
+        retry.CommandText = SchemaStatements.RetryAbandonedEvents;
+        retry.ExecuteNonQuery();
     }
 }

@@ -5,11 +5,11 @@ namespace SMart.POS.Domain.Entities;
 
 public sealed class CartItem : INotifyPropertyChanged
 {
-    private int _quantity;
+    private decimal _quantity;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public CartItem(Product product, int quantity, decimal discountAmount = 0m)
+    public CartItem(Product product, decimal quantity, decimal discountAmount = 0m)
     {
         Product = product;
         _quantity = quantity;
@@ -18,7 +18,7 @@ public sealed class CartItem : INotifyPropertyChanged
 
     public Product Product { get; }
 
-    public int Quantity
+    public decimal Quantity
     {
         get => _quantity;
         set
@@ -44,31 +44,31 @@ public sealed class CartItem : INotifyPropertyChanged
         set
         {
             var pct = Math.Clamp(value, 0m, 100m);
-            DiscountAmount = Math.Round(GrossSubtotal * pct / 100m, 2);
+            DiscountAmount = Money.Round(GrossSubtotal * pct / 100m);
             NotifyComputed();
         }
     }
 
-    public decimal GrossSubtotal => Product.SellingPrice * Quantity;
+    public decimal GrossSubtotal => Money.Round(Product.SellingPrice * Quantity);
 
-    public decimal TotalDiscount => DiscountAmount;
+    public decimal TotalDiscount => Math.Clamp(DiscountAmount, 0m, GrossSubtotal);
 
     public decimal NetSubtotal => Math.Max(0, GrossSubtotal - TotalDiscount);
 
     /// <summary>
     /// Taxable amount calculated from the price before GST (GST-inclusive model).
     /// </summary>
-    public decimal TaxableAmount => NetSubtotal / (1 + (Product.GstRate / 100));
+    public decimal TaxableAmount => Money.ExtractGst(NetSubtotal, Product.GstRate).Taxable;
 
     public decimal TotalGst => NetSubtotal - TaxableAmount;
 
-    public decimal CgstAmount => TotalGst / 2;
+    public decimal CgstAmount => Money.ExtractGst(NetSubtotal, Product.GstRate).Cgst;
 
-    public decimal SgstAmount => TotalGst / 2;
+    public decimal SgstAmount => Money.ExtractGst(NetSubtotal, Product.GstRate).Sgst;
 
     public decimal LineTotal => NetSubtotal;
 
-    public CartItem WithQuantity(int quantity) => new(Product, quantity, DiscountAmount);
+    public CartItem WithQuantity(decimal quantity) => new(Product, quantity, DiscountAmount);
 
     public CartItem WithDiscount(decimal discount) => new(Product, Quantity, discount);
 

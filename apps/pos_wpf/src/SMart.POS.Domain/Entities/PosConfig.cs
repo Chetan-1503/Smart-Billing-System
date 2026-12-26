@@ -13,4 +13,6 @@ public sealed class PosConfig
     public string LabelPrinterName { get; set; } = string.Empty;
     public bool CashDrawerEnabled { get; set; } = true;
     public int NextBillNumber { get; set; } = 1;
+    /// <summary>Financial year the serial belongs to; it restarts each April.</summary>
+    public string BillSeries { get; set; } = string.Empty;
 }

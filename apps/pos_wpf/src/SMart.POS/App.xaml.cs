@@ -1,7 +1,8 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using SMart.POS.Infrastructure;
-using SMart.POS.LocalDatabase;using SMart.POS.Synchronization;
+using SMart.POS.LocalDatabase;
+using SMart.POS.Synchronization;
 using SMart.POS.Theming;
 using SMart.POS.ViewModels;
 
@@ -29,6 +30,7 @@ public partial class App : System.Windows.Application
         Services.GetRequiredService<SqliteConnectionFactory>().Initialize();
 
         var syncEngine = Services.GetRequiredService<SyncEngine>();
+        syncEngine.Reconnect = Services.GetRequiredService<AuthService>().ReconnectAsync;
         syncEngine.Start();
 
         var window = Services.GetRequiredService<MainWindow>();

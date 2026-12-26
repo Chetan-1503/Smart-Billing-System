@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -10,9 +11,9 @@ public sealed class ApiClient
     private readonly HttpClient _http;
     private readonly JsonSerializerOptions _jsonOptions;
 
-    public ApiClient(string baseUrl)
+    public ApiClient(string baseUrl, HttpMessageHandler? handler = null)
     {
-        _http = new HttpClient
+        _http = new HttpClient(handler ?? new HttpClientHandler())
         {
             BaseAddress = new Uri(baseUrl),
             Timeout = TimeSpan.FromSeconds(10),
@@ -36,6 +37,11 @@ public sealed class ApiClient
             password,
         }, _jsonOptions, ct);
 
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            return null; // wrong password — not the same thing as being offline
+        }
+
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<LoginResult>(_jsonOptions, ct);
         if (result is not null)
@@ -51,16 +57,7 @@ public sealed class ApiClient
         IEnumerable<Dictionary<string, object>> events,
         CancellationToken ct = default)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/sync/push")
-        {
-            Content = JsonContent.Create(new { events }, mediaType: null, _jsonOptions),
-        };
-        if (AccessToken is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
-        }
-
-        var response = await _http.SendAsync(request, ct);
+        using var response = await SendAsync(HttpMethod.Post, "/sync/push", new { events }, ct);
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
@@ -70,34 +67,98 @@ public sealed class ApiClient
         return await response.Content.ReadFromJsonAsync<SyncPushResult>(_jsonOptions, ct);
     }
 
-    public async Task<List<ProductDto>?> FetchProductsAsync(CancellationToken ct = default)
+    public Task<List<ProductDto>?> FetchProductsAsync(CancellationToken ct = default) =>
+        GetListAsync<ProductDto>("/products", ct);
+
+    public Task<List<ProductBarcodeDto>?> FetchBarcodesAsync(CancellationToken ct = default) =>
+        GetListAsync<ProductBarcodeDto>("/products/barcodes", ct);
+
+    private async Task<List<T>?> GetListAsync<T>(string path, CancellationToken ct)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/products");
-        if (AccessToken is not null)
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
-        }
-
-        var response = await _http.SendAsync(request, ct);
+        using var response = await SendAsync(HttpMethod.Get, path, null, ct);
         response.EnsureSuccessStatusCode();
-
-        var envelope = await response.Content.ReadFromJsonAsync<ListResponse<ProductDto>>(_jsonOptions, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ListResponse<T>>(_jsonOptions, ct);
         return envelope?.Data;
     }
 
-    public async Task<List<ProductBarcodeDto>?> FetchBarcodesAsync(CancellationToken ct = default)
+    /// <summary>Send a request, renewing the session once if it has expired.</summary>
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body, CancellationToken ct)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/products/barcodes");
+        var response = await SendOnceAsync(method, path, body, ct);
+        if (response.StatusCode == HttpStatusCode.Unauthorized && await RenewAsync(ct))
+        {
+            response.Dispose();
+            response = await SendOnceAsync(method, path, body, ct);
+        }
+
+        return response;
+    }
+
+    private Task<HttpResponseMessage> SendOnceAsync(HttpMethod method, string path, object? body, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body, body.GetType(), mediaType: null, _jsonOptions);
+        }
+
         if (AccessToken is not null)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
         }
 
-        var response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        return _http.SendAsync(request, ct);
+    }
 
-        var envelope = await response.Content.ReadFromJsonAsync<ListResponse<ProductBarcodeDto>>(_jsonOptions, ct);
-        return envelope?.Data;
+    private async Task<bool> RenewAsync(CancellationToken ct)
+    {
+        if (RefreshToken is null)
+        {
+            return false;
+        }
+
+        var body = new Dictionary<string, string> { ["refresh_token"] = RefreshToken };
+        using var response = await _http.PostAsJsonAsync("/auth/refresh", body, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            return false;
+        }
+
+        var result = await response.Content.ReadFromJsonAsync<LoginResult>(_jsonOptions, ct);
+        if (result is null)
+        {
+            return false;
+        }
+
+        AccessToken = result.AccessToken;
+        RefreshToken = result.RefreshToken;
+        return true;
+    }
+
+    /// <summary>End the session on the server. Failure is fine: the tokens are dropped anyway.</summary>
+    public async Task LogoutAsync()
+    {
+        var (access, refresh) = (AccessToken, RefreshToken);
+        AccessToken = null;
+        RefreshToken = null;
+        if (access is null || refresh is null)
+        {
+            return;
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/auth/logout")
+            {
+                Content = JsonContent.Create(new Dictionary<string, string> { ["refresh_token"] = refresh }),
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
+            using var _ = await _http.SendAsync(request);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // Offline: the session expires on its own.
+        }
     }
 }
 
@@ -114,6 +175,9 @@ public sealed class LoginResult
 
     [JsonPropertyName("username")]
     public string Username { get; set; } = string.Empty;
+
+    [JsonPropertyName("user_id")]
+    public Guid UserId { get; set; }
 }
 
 public sealed class SyncPushResult
@@ -129,6 +193,22 @@ public sealed class SyncPushResult
 
     [JsonPropertyName("status")]
     public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("results")]
+    public List<SyncEventResult> Results { get; set; } = new();
+}
+
+public sealed class SyncEventResult
+{
+    [JsonPropertyName("event_id")]
+    public string EventId { get; set; } = string.Empty;
+
+    /// <summary>processed, duplicate or failed.</summary>
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
 }
 
 public sealed class ProductDto
@@ -158,7 +238,13 @@ public sealed class ProductDto
     public decimal GstRate { get; set; }
 
     [JsonPropertyName("stock_quantity")]
-    public int StockQuantity { get; set; }
+    public decimal StockQuantity { get; set; } // the server sends 100.0, never 100
+
+    [JsonPropertyName("is_weighted")]
+    public bool IsWeighted { get; set; }
+
+    [JsonPropertyName("hsn_code")]
+    public string? HsnCode { get; set; }
 
     [JsonPropertyName("is_active")]
     public bool IsActive { get; set; }

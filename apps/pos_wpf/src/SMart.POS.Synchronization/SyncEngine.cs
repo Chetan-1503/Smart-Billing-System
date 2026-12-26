@@ -30,6 +30,12 @@ public sealed class SyncEngine
 
     public event EventHandler<string>? StatusChanged;
 
+    /// <summary>Signs in again after an offline login, once the server is reachable.</summary>
+    public Func<CancellationToken, Task<bool>>? Reconnect { get; set; }
+
+    private async Task<bool> TryReconnectAsync(CancellationToken ct) =>
+        Reconnect is not null && await Reconnect(ct);
+
     public bool IsRunning { get; private set; }
 
     public void Start()
@@ -57,6 +63,12 @@ public sealed class SyncEngine
         {
             try
             {
+                if (_api.AccessToken is null && !await TryReconnectAsync(ct))
+                {
+                    await Task.Delay(_pushInterval, ct);
+                    continue;
+                }
+
                 await PushPendingAsync(ct);
 
                 if (DateTimeOffset.UtcNow - lastCatalogSync > _catalogInterval)
@@ -85,7 +97,7 @@ public sealed class SyncEngine
         }
     }
 
-    private async Task PushPendingAsync(CancellationToken ct)
+    public async Task PushPendingAsync(CancellationToken ct)
     {
         var pending = await _syncQueue.GetPendingAsync(limit: 50, ct);
         if (pending.Count == 0)
@@ -102,15 +114,29 @@ public sealed class SyncEngine
             return;
         }
 
+        // Forget only what the server confirms it has stored. Anything else
+        // stays queued and is sent again.
+        var outcomes = result.Results.ToDictionary(r => r.EventId);
+        var failed = 0;
         foreach (var item in pending)
         {
-            await _syncQueue.MarkSyncedAsync(item.Id, ct);
+            if (outcomes.TryGetValue(item.EventId, out var outcome) && outcome.Status is ("processed" or "duplicate"))
+            {
+                await _syncQueue.MarkSyncedAsync(item.Id, ct);
+            }
+            else
+            {
+                failed++;
+                await _syncQueue.MarkFailedAsync(item.Id, outcome?.Error ?? "No confirmation from server", ct);
+            }
         }
 
-        StatusChanged?.Invoke(this, $"Synced {pending.Count} event(s).");
+        StatusChanged?.Invoke(this, failed == 0
+            ? $"Synced {pending.Count} event(s)."
+            : $"{failed} of {pending.Count} event(s) not accepted yet — will retry.");
     }
 
-    private async Task PullCatalogAsync(CancellationToken ct)
+    public async Task PullCatalogAsync(CancellationToken ct)
     {
         var dtoProducts = await _api.FetchProductsAsync(ct);
         if (dtoProducts is null || dtoProducts.Count == 0)
@@ -130,10 +156,12 @@ public sealed class SyncEngine
             GstRate = p.GstRate,
             StockQuantity = p.StockQuantity,
             IsActive = p.IsActive,
-        });
+            IsWeighted = p.IsWeighted,
+            HsnCode = p.HsnCode ?? string.Empty,
+        }).ToList();
 
         await _products.UpsertManyAsync(products, ct);
-        StatusChanged?.Invoke(this, $"Catalog updated: {products.Count()} products.");
+        StatusChanged?.Invoke(this, $"Catalog updated: {products.Count} products.");
 
         // Also pull barcodes so multi-barcode search works offline.
         var dtoBarcodes = await _api.FetchBarcodesAsync(ct);

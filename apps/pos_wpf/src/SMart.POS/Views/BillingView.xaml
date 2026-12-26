@@ -316,7 +316,7 @@
                                     <DataGridTemplateColumn Header="QTY" Width="86">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding Quantity}"
+                                                <TextBlock Text="{Binding Quantity, StringFormat=\{0:0.###\}}"
                                                            HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"
                                                            FontWeight="SemiBold" />

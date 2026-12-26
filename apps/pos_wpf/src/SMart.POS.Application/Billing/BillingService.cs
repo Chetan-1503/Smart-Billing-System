@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SMart.POS.Application.Cart;
+using SMart.POS.Domain;
 using SMart.POS.Domain.Entities;
 using SMart.POS.Hardware;
 using SMart.POS.Hardware.Printing;
@@ -11,7 +12,6 @@ public sealed class BillingService
 {
     private readonly CartService _cart;
     private readonly ISaleRepository _sales;
-    private readonly ISyncQueueRepository _syncQueue;
     private readonly IPosConfigRepository _config;
     private readonly IReceiptPrinter _printer;
     private readonly ICashDrawer _cashDrawer;
@@ -21,7 +21,6 @@ public sealed class BillingService
     public BillingService(
         CartService cart,
         ISaleRepository sales,
-        ISyncQueueRepository syncQueue,
         IPosConfigRepository config,
         IReceiptPrinter printer,
         ICashDrawer cashDrawer,
@@ -30,7 +29,6 @@ public sealed class BillingService
     {
         _cart = cart;
         _sales = sales;
-        _syncQueue = syncQueue;
         _config = config;
         _printer = printer;
         _cashDrawer = cashDrawer;
@@ -44,11 +42,13 @@ public sealed class BillingService
 
     public async Task<Sale> CompleteSaleAsync(
         PaymentSplit payment,
+        Guid cashierId,
         string? customerName = null,
         string? customerPhone = null,
         bool printReceipt = true,
         CancellationToken ct = default)
-    {        if (_cart.IsEmpty)
+    {
+        if (_cart.IsEmpty)
         {
             throw new InvalidOperationException("Cart is empty.");
         }
@@ -59,11 +59,21 @@ public sealed class BillingService
         }
 
         var config = await _config.LoadAsync(ct);
-        var sale = BuildSale(config, payment, customerName, customerPhone);
+        var now = DateTimeOffset.Now;
+        var series = BillNumber.FinancialYear(now);
+        if (config.BillSeries != series)
+        {
+            config.BillSeries = series;
+            config.NextBillNumber = 1;
+        }
 
-        await _sales.SaveAsync(sale, ct);
+        var sale = BuildSale(config, payment, cashierId, customerName, customerPhone, now);
 
-        await _syncQueue.EnqueueAsync(new SyncQueueItem
+        // The bill, its place in the upload queue, the stock it used and the
+        // next serial are saved together. A power cut can never leave a bill
+        // that is not queued, or hand out the same number twice.
+        config.NextBillNumber += 1;
+        await _sales.SaveAsync(sale, config, new SyncQueueItem
         {
             EventId = sale.Id.ToString("N"),
             DeviceId = config.TerminalId.ToString(),
@@ -71,9 +81,6 @@ public sealed class BillingService
             PayloadJson = JsonSerializer.Serialize(sale.ToSyncPayload()),
             OccurredAt = sale.CreatedAt,
         }, ct);
-
-        config.NextBillNumber += 1;
-        await _config.SaveAsync(config, ct);
 
         _cart.Clear();
 
@@ -123,16 +130,17 @@ public sealed class BillingService
     private Sale BuildSale(
         PosConfig config,
         PaymentSplit payment,
+        Guid cashierId,
         string? customerName,
-        string? customerPhone)
+        string? customerPhone,
+        DateTimeOffset now)
     {
-        var now = DateTimeOffset.Now;
         var sale = new Sale
         {
             Id = Guid.NewGuid(),
-            BillNo = GenerateBillNumber(config, now),
+            BillNo = BillNumber.Format(config.TerminalCode, now, config.NextBillNumber),
             CounterId = config.TerminalCode,
-            CashierId = Guid.Empty,
+            CashierId = cashierId,
             CustomerName = customerName,
             CustomerPhone = customerPhone,
             CreatedAt = now,
@@ -175,9 +183,6 @@ public sealed class BillingService
 
         return sale;
     }
-
-    private static string GenerateBillNumber(PosConfig config, DateTimeOffset now) =>
-        $"SML-{now:yyyyMMdd}-{config.NextBillNumber:0000}";
 
     private async Task TryPrintReceiptAsync(Sale sale, PosConfig config, CancellationToken ct)
     {

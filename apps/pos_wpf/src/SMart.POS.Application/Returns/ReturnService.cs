@@ -20,9 +20,11 @@ public sealed class ReturnService
         _config = config;
     }
 
-    public async Task<int> ProcessDirectReturnAsync(
+    public async Task<decimal> ProcessDirectReturnAsync(
         Product product,
-        int quantity,
+        decimal quantity,
+        Guid cashierId,
+        decimal refundAmount,
         string? reason = null,
         CancellationToken ct = default)
     {
@@ -43,8 +45,10 @@ public sealed class ReturnService
             ["product_name"] = product.Name,
             ["quantity"] = quantity,
             ["unit_price"] = product.SellingPrice,
+            ["cashier_id"] = cashierId,
+            ["refund_amount"] = refundAmount,
+            ["refund_method"] = "CASH",
             ["reason"] = reason ?? string.Empty,
-            ["new_stock"] = newStock,
         };
 
         try

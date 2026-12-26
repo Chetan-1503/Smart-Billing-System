@@ -7,7 +7,7 @@ public sealed class CartService
 {
     public ObservableCollection<CartItem> Items { get; } = new();
 
-    public void Add(Product product, int quantity = 1)
+    public void Add(Product product, decimal quantity = 1m)
     {
         if (quantity <= 0)
         {
@@ -24,7 +24,7 @@ public sealed class CartService
         Items.Add(new CartItem(product, quantity));
     }
 
-    public void ChangeQuantity(CartItem item, int quantity)
+    public void ChangeQuantity(CartItem item, decimal quantity)
     {
         if (quantity <= 0)
         {
@@ -41,7 +41,8 @@ public sealed class CartService
 
     public bool IsEmpty => Items.Count == 0;
 
-    public int TotalUnits => Items.Sum(i => i.Quantity);
+    /// <summary>Pieces in the cart; a weighed item counts as one.</summary>
+    public int TotalUnits => Items.Sum(i => i.Product.IsWeighted ? 1 : (int)i.Quantity);
 
     public decimal GrossSubtotal => Items.Sum(i => i.GrossSubtotal);
 

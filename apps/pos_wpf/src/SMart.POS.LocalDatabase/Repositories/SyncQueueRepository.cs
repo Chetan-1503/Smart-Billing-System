@@ -12,7 +12,16 @@ public sealed class SyncQueueRepository : ISyncQueueRepository
     public async Task EnqueueAsync(SyncQueueItem item, CancellationToken ct = default)
     {
         using var connection = _factory.CreateConnection();
+        using var transaction = connection.BeginTransaction();
+        await WriteAsync(connection, transaction, item, ct);
+        transaction.Commit();
+    }
+
+    internal static async Task WriteAsync(
+        SqliteConnection connection, SqliteTransaction transaction, SyncQueueItem item, CancellationToken ct)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO sync_queue (event_id, device_id, event_type, payload, status, occurred_at, created_at)
             VALUES ($event, $device, $type, $payload, 'PENDING', $occurred, $created)
@@ -36,7 +45,8 @@ public sealed class SyncQueueRepository : ISyncQueueRepository
             SELECT id, event_id, device_id, event_type, payload, status, occurred_at, created_at, synced_at, last_error, retry_count
             FROM sync_queue
             WHERE status = 'PENDING'
-            ORDER BY created_at ASC
+            -- Failing events go last, so one bad bill never blocks the rest.
+            ORDER BY retry_count ASC, created_at ASC
             LIMIT $limit
             """;
         command.Parameters.AddWithValue("$limit", limit);
@@ -54,19 +64,20 @@ public sealed class SyncQueueRepository : ISyncQueueRepository
     {
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE sync_queue SET status = 'SYNCED', synced_at = $now WHERE id = $id";
+        command.CommandText = "UPDATE sync_queue SET status = 'SYNCED', synced_at = $now, last_error = NULL WHERE id = $id";
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
         command.Parameters.AddWithValue("$id", id);
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>Remember why an event failed. It stays PENDING and is sent again.</summary>
     public async Task MarkFailedAsync(long id, string error, CancellationToken ct = default)
     {
         using var connection = _factory.CreateConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
             UPDATE sync_queue
-            SET status = 'FAILED', last_error = $error, retry_count = retry_count + 1
+            SET last_error = $error, retry_count = retry_count + 1
             WHERE id = $id
             """;
         command.Parameters.AddWithValue("$error", error);

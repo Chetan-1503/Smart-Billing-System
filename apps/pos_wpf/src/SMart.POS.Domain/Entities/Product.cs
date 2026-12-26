@@ -10,6 +10,9 @@ public sealed class Product
     public decimal CostPrice { get; set; }
     public decimal SellingPrice { get; set; }
     public decimal GstRate { get; set; } = 18.0m;
-    public int StockQuantity { get; set; }
+    public decimal StockQuantity { get; set; }
+    /// <summary>Sold loose by weight, so fractions such as 0.350 kg are allowed.</summary>
+    public bool IsWeighted { get; set; }
+    public string HsnCode { get; set; } = string.Empty;
     public bool IsActive { get; set; } = true;
 }
